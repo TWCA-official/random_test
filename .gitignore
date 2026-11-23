@@ -1,0 +1,21 @@
+# Build output (regenerate with build.bat)
+/out/
+*.class
+
+# Generated test reports (regenerate with check.bat)
+/reports/
+
+# IDE / editor
+.idea/
+*.iml
+.vscode/
+.settings/
+.project
+.classpath
+*.swp
+*~
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
