@@ -86,6 +86,7 @@ check.bat <檔案.java> [N] [選項]
 | `--sequences <m>`／`--bits <n>` | SP 800-22 的序列數與每條序列的 bits 數（預設 100 與 1,048,576） |
 | `--rounds <n>` | SP 800-22 檢定未達標時最多檢測幾批樣本（預設 3） |
 | `--skip-nist` | 略過 SP 800-22（只做第 1 部分與附加檢查） |
+| `--no-seed-search` | 略過附加檢查中的兩項窮舉搜尋（SHA1PRNG 種子、MD5 數字） |
 
 #### 輸入檔格式
 
@@ -122,7 +123,7 @@ bit 0 是轉換後整數的最低位；最長支援 1024 bits。
 > check.bat test_case\test_secure_random.java --lang zh
 ========================================================================================
 亂數亂度檢測報告
-  工具版本 : 1.0.0
+  工具版本 : 1.1.0
   受測程式 : test_case\test_secure_random.java
              只有方法本體，已包進內建外殼（自動 import java.math, java.util, java.text, java.security, java.nio, java.time）
   回傳格式 : 十進位整數（自動判斷）
@@ -161,13 +162,20 @@ bit 0 是轉換後整數的最低位；最長支援 1024 bits。
     SplittableRandom   nextBytes           自第 0 byte    可預測 0 / 400
     ThreadLocalRandom  nextBytes           自第 0 byte    可預測 0 / 799
     ThreadLocalRandom  nextInt             自第 0 byte    可預測 0 / 799
-  結果 : 未偵測到（只涵蓋 java.util.Random、ThreadLocalRandom、SplittableRandom、種子固定與取自時間；其他非密碼學亂數產生器仍可能無法發現）。
+  SHA1PRNG 種子搜尋：試遍 [啟動時間, 啟動時間 + 2^31) 與 2^24 以下的每個種子
+  ...
+          0 / 300 次啟動可由種子算出
+  MD5 搜尋：對 2^31 以下每個數字的十進位文字取 MD5，比對連續回傳值的低 64 bits
+  ...
+          0 / 400 個值可由數字算出
+  結果 : 未偵測到（只涵蓋 java.util.Random、ThreadLocalRandom、SplittableRandom、種子固定與取自時間、以小範圍數字當種子的 SHA1PRNG、對 2^31 以下數字取 MD5；其他非密碼學亂數產生器仍可能無法發現）。
 
 ========================================================================================
 總結論：通過。每個值帶有 64 bits 亂數（要求 >= 64），且通過 SP 800-22。
         警語：統計測試只能證明「不隨機（Non-random）」，無法證明「不可預測（Unpredictable）」。
         「通過」不代表亂數產生器在密碼學上安全；附加檢查只抓得到 java.util.Random、ThreadLocalRandom、
-        SplittableRandom、種子固定與種子取自時間，其他可被預測的產生器仍可能通過。亂數源請使用 SecureRandom 或 HSM。
+        SplittableRandom、種子固定與種子取自時間、以小範圍數字當種子的 SHA1PRNG、對 2^31 以下數字取 MD5，
+        其他可被預測的產生器仍可能通過。亂數源請使用 SecureRandom 或 HSM。
 ========================================================================================
 ```
 
@@ -177,7 +185,7 @@ bit 0 是轉換後整數的最低位；最長支援 1024 bits。
 > check.bat test_case\test_java_random.java --lang zh
 ========================================================================================
 亂數亂度檢測報告
-  工具版本 : 1.0.0
+  工具版本 : 1.1.0
   受測程式 : test_case\test_java_random.java
              只有方法本體，已包進內建外殼（自動 import java.math, java.util, java.text, java.security, java.nio, java.time）
   回傳格式 : 十進位整數（自動判斷）
@@ -216,6 +224,12 @@ bit 0 是轉換後整數的最低位；最長支援 1024 bits。
     SplittableRandom   nextBytes           自第 0 byte    可預測 0 / 400
     ThreadLocalRandom  nextBytes           自第 0 byte    可預測 0 / 799
     ThreadLocalRandom  nextInt             自第 0 byte    可預測 0 / 799
+  SHA1PRNG 種子搜尋：試遍 [啟動時間, 啟動時間 + 2^31) 與 2^24 以下的每個種子
+  ...
+          略過：不需要，已可被預測
+  MD5 搜尋：對 2^31 以下每個數字的十進位文字取 MD5，比對連續回傳值的低 64 bits
+  ...
+          略過：不需要，已可被預測
   結果 : 不通過。可被預測：java.util.Random。不是來自正確取種子的密碼學安全亂數產生器（CSPRNG）。
 
 ========================================================================================
@@ -225,7 +239,8 @@ bit 0 是轉換後整數的最低位；最長支援 1024 bits。
         SP 800-22 結果：通過（統計檢定看不出這個問題）
         警語：統計測試只能證明「不隨機（Non-random）」，無法證明「不可預測（Unpredictable）」。
         「通過」不代表亂數產生器在密碼學上安全；附加檢查只抓得到 java.util.Random、ThreadLocalRandom、
-        SplittableRandom、種子固定與種子取自時間，其他可被預測的產生器仍可能通過。亂數源請使用 SecureRandom 或 HSM。
+        SplittableRandom、種子固定與種子取自時間、以小範圍數字當種子的 SHA1PRNG、對 2^31 以下數字取 MD5，
+        其他可被預測的產生器仍可能通過。亂數源請使用 SecureRandom 或 HSM。
 ========================================================================================
 ```
 
@@ -313,6 +328,10 @@ java -cp out rndtest.Main version
 | `java.util.Random` | `nextBytes`、`nextInt`、`nextLong` | 只有 48-bit 狀態，每個 32-bit 輸出洩漏其中 32 bits；對每一對相鄰的 32-bit 片段試遍剩下的 2^16 種狀態（偶然算中機率 1/65,536） |
 | `SplittableRandom` | `nextLong`、`nextBytes` | 輸出 = mix(種子)，種子每次加 gamma；反推 64-bit 混合函數，相鄰種子差值固定即可預測 |
 | `ThreadLocalRandom` | `nextLong`、`nextInt`、`nextBytes` | 同上；32-bit 輸出（`nextInt`、`nextBytes`）缺的 32 bits 用搜尋補齊（2^32 種候選，約數秒） |
+| SHA1PRNG 種子搜尋 | `SHA1PRNG` 第一次取值前以一個數字當全部種子，例如 2016 年前的 EJBCA：`setSeed(Math.abs(時間 + this.hashCode()))`（[Bugzilla 2085752](https://bugzilla.mozilla.org/show_bug.cgi?id=2085752)）；hashCode 讓每次啟動都不同，種子熵檢查抓不到 | 試遍 [開始時間 − 60 秒, 結束時間 + 2^31) 與 2^24 以下的每個種子，把第一個輸出（原樣、最高位元清除、有號數取 `abs()`、或前面有前綴）與 300 次啟動的第一個值比對；有 2 次啟動可由種子算出即不通過 |
+| MD5 搜尋 | 對 2^31 以下數字的十進位文字取 MD5，例如 SHECA 的計數器（[Bugzilla 2085752](https://bugzilla.mozilla.org/show_bug.cgi?id=2085752)）或 31-bit 亂數（[2090881](https://bugzilla.mozilla.org/show_bug.cgi?id=2090881)） | 算出全部 2^31 個摘要，比對連續回傳值的低 64 bits（摘要第 8..15 byte，摘要截成 8 bytes 時為第 0..7 byte）；有 2 個值可由數字算出即不通過，報告會註明數字是否為計數器 |
+
+這兩項搜尋是窮舉，使用全部處理器（8 核心／16 執行緒合計約 1.5 分鐘）；只在其他檢查都沒發現問題時才執行，可用 `--no-seed-search` 關閉。
 
 工具取連續 1,000 個回傳值，依各產生器的輸出順序、從每個 byte 位置起切成 32/64-bit 片段，
 所以亂數部分不必對齊（例如前面還有一個 byte 的前綴）；某種切法有一半以上的相鄰片段被算中，就判定可被預測。
@@ -320,7 +339,8 @@ java -cp out rndtest.Main version
 不涵蓋：
 - `Math.random()`、`SplittableRandom.nextInt`
 - JDK 17 起的 `RandomGenerator` 演算法（`L64X128MixRandom`、`Xoshiro256PlusPlus` 等）
-- 種子可猜但每次啟動都不同，例如 `System.nanoTime()`：種子熵檢查只看得到重複
+- 種子可猜、每次啟動都不同，且不是搜尋範圍內的 `SHA1PRNG` 種子，例如 `System.nanoTime()`，或以時間當種子的其他 DRBG
+- DRBG 只取一次高熵種子，但被 VM 快照重複或從不重新取種子（Bugzilla 2085752 對 `BCSP800Hybrid` 的質疑）：從輸出看不出來
 
 ### 第 2 部分：SP 800-22 Rev. 1a
 
@@ -366,8 +386,10 @@ java -cp out rndtest.Main version
 
 | 檔案 | 事故 | 產生方式 | 由哪一項抓到 |
 | --- | --- | --- | --- |
-| `test_md5_31bit.java` | [2090881](https://bugzilla.mozilla.org/show_bug.cgi?id=2090881) SHECA | 對 31-bit 亂數整數取 MD5，再改第一個 byte | 第 1 部分（碰撞） |
+| `test_md5_31bit.java` | [2090881](https://bugzilla.mozilla.org/show_bug.cgi?id=2090881) SHECA | 對 31-bit 亂數整數取 MD5，再改第一個 byte | 第 1 部分（碰撞）與附加檢查：MD5 搜尋 |
+| `test_md5_counter.java` | [2085752](https://bugzilla.mozilla.org/show_bug.cgi?id=2085752) SHECA | 對計數器的十進位文字取 MD5，再改第一個 byte | 附加檢查：MD5 搜尋 |
 | `test_sha1prng_time_seed.java` | [2096163](https://bugzilla.mozilla.org/show_bug.cgi?id=2096163) BJCA | `SHA1PRNG` 用熵不足的種子（這裡用時間）初始化 | 附加檢查：種子熵 |
+| `test_sha1prng_time_hash_seed.java` | [2085752](https://bugzilla.mozilla.org/show_bug.cgi?id=2085752) BJCA、GDCA、SECOM、SSL.com、TunTrust 等 | 2016 年前的 EJBCA：`SHA1PRNG` 先 `setSeed(Math.abs(時間 + this.hashCode()))`，16 octets，`abs()` 寫法 | 附加檢查：SHA1PRNG 種子搜尋 |
 | `test_java_random_biginteger.java` | [2085769](https://bugzilla.mozilla.org/show_bug.cgi?id=2085769) Certigna | 同一個 `java.util.Random`：第一個 byte `1 + nextInt(127)`，其餘 `new BigInteger(152, random)` | 附加檢查：`java.util.Random`（自第 1 byte） |
 | `test_snowflake_random.java` | [2090925](https://bugzilla.mozilla.org/show_bug.cgi?id=2090925) CFCA | 固定前綴 + Snowflake ID（時間、機器、序號）+ 52 bits `SecureRandom` | 第 1 部分（bit 偏差、相關）與 SP 800-22 |
 | `test_secure_random_abs.java` | [2087918](https://bugzilla.mozilla.org/show_bug.cgi?id=2087918) TWCA | 64-bit `SecureRandom` 值被當成有號整數再取 `abs()`：bit 63 永遠是 0，只剩 63 bits | SP 800-22 |

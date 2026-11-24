@@ -37,7 +37,13 @@ public final class FaultyGenerator implements RndGenerator {
         /** SHA1PRNG seeded with a constant before first use: the same sequence after every restart. */
         FIXED_SEED("SecureRandom SHA1PRNG with setSeed(constant): same values after every restart", "SecureRandom SHA1PRNG 先 setSeed(固定值)：每次重新啟動都產生相同的值"),
         /** MD5 of a 31-bit integer (Bugzilla 2090881): 64 bits that look random, but only 2^31 possible values. */
-        HASH31("MD5 of a 31-bit random integer (as in Bugzilla 2090881): looks random, only 2^31 values", "對 31-bit 亂數整數取 MD5（同 Bugzilla 2090881）：看起來亂，但只有 2^31 種值");
+        HASH31("MD5 of a 31-bit random integer (as in Bugzilla 2090881): looks random, only 2^31 values", "對 31-bit 亂數整數取 MD5（同 Bugzilla 2090881）：看起來亂，但只有 2^31 種值"),
+        /** SHA1PRNG seeded with clock + hash code, as EJBCA before 2016 (Bugzilla 2085752). */
+        TIME_HASH_SEED("SHA1PRNG with setSeed(Math.abs(time + hashCode())), as EJBCA before 2016 (Bugzilla 2085752): starts never repeat, but the seed can be searched",
+                "SHA1PRNG 先 setSeed(Math.abs(時間 + hashCode()))，同 2016 年前的 EJBCA（Bugzilla 2085752）：每次啟動都不同，但種子可被搜尋出來"),
+        /** MD5 of the decimal text of a counter (Bugzilla 2085752, SHECA). */
+        MD5_COUNTER("MD5 of the decimal text of a counter (as SHECA, Bugzilla 2085752): no repeats, looks random",
+                "對計數器的十進位文字取 MD5（同 SHECA，Bugzilla 2085752）：不會重複，看起來亂");
 
         private final String en;
         private final String zh;
@@ -57,16 +63,22 @@ public final class FaultyGenerator implements RndGenerator {
     private final java.util.Random jr = new java.util.Random();
     private final java.util.SplittableRandom split = new java.util.SplittableRandom();
     private final SecureRandom fixed;
+    /** MD5_COUNTER: the counter starts at an unknown point, as one kept in a database would. */
+    private long counter = new SecureRandom().nextInt(1 << 30) + (1L << 30);
 
     public FaultyGenerator(Fault fault) {
         this.fault = fault;
-        if (fault == Fault.FIXED_SEED) {
+        if (fault == Fault.FIXED_SEED || fault == Fault.TIME_HASH_SEED) {
             try {
                 fixed = SecureRandom.getInstance("SHA1PRNG");
             } catch (java.security.NoSuchAlgorithmException e) {
                 throw new IllegalStateException(e);
             }
-            fixed.setSeed("constant seed".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            if (fault == Fault.FIXED_SEED) {
+                fixed.setSeed("constant seed".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            } else {
+                fixed.setSeed(Math.abs(new java.util.Date().getTime() + this.hashCode()));
+            }
         } else {
             fixed = null;
         }
@@ -112,7 +124,16 @@ public final class FaultyGenerator implements RndGenerator {
                 split.nextBytes(r);
                 d = new BigInteger(1, r);
             }
-            case FIXED_SEED -> {
+            case MD5_COUNTER -> {
+                try {
+                    byte[] h = java.security.MessageDigest.getInstance("MD5")
+                            .digest(String.valueOf(counter++).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                    d = new BigInteger(1, java.util.Arrays.copyOf(h, 8));
+                } catch (java.security.NoSuchAlgorithmException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+            case FIXED_SEED, TIME_HASH_SEED -> {
                 fixed.nextBytes(r);
                 d = new BigInteger(1, r);
             }

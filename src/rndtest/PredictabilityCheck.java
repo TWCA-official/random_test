@@ -32,6 +32,10 @@ import java.util.stream.IntStream;
  *   must not return the same values. Catches a fixed or guessable seed of any generator, e.g.
  *   SHA1PRNG with setSeed(constant) before first use, Bouncy Castle DigestRandomGenerator / DRBG with a
  *   fixed seed, FixedSecureRandom.
+ *
+ * Seed searches (SeedSearch, Bugzilla 2085752): SHA1PRNG seeded with a number such as clock + hash code
+ *   (EJBCA before 2016; the starts above never repeat, so the seed itself is searched), and MD5 of the
+ *   decimal text of a number below 2^31 (SHECA). Skipped with --no-seed-search.
  */
 final class PredictabilityCheck {
     private PredictabilityCheck() {}
@@ -64,13 +68,23 @@ final class PredictabilityCheck {
         /** First values of many fresh instances: how many instances, how many repeated another's value. */
         int starts, startDups;
         double startExpected;
+        /** Seed searches (Bugzilla 2085752); null when not run. */
+        SeedSearch.Hit sha1prng, md5;
+        String sha1prngSkip, md5Skip;
+        long seedFrom, seedTo;
 
         boolean startsDetected() {
             return starts > 0 && startDups >= 3 && startDups > 10 * startExpected;
         }
 
+        /** Two independent values explained: one chance match over the whole search is already below 1e-5. */
+        static boolean hit(SeedSearch.Hit h) {
+            return h != null && h.matched() >= 2;
+        }
+
         boolean detected() {
-            return rows.stream().anyMatch(Row::detected) || (restart != null && restart.detected()) || startsDetected();
+            return rows.stream().anyMatch(Row::detected) || (restart != null && restart.detected()) || startsDetected()
+                    || hit(sha1prng) || hit(md5);
         }
 
         /** Names of the generators found, e.g. "java.util.Random". */
@@ -86,6 +100,13 @@ final class PredictabilityCheck {
             } else if (startsDetected()) {
                 names.add(I18n.t("low-entropy seed, e.g. the clock (different starts produce the same values)",
                         "種子熵不足，例如取自時間（不同次啟動產生相同的值）"));
+            }
+            if (hit(sha1prng)) {
+                names.add(I18n.t("SHA1PRNG seeded with a small number, e.g. the clock plus a hash code (seed recovered)",
+                        "SHA1PRNG 以範圍小的數字當種子，例如時間加 hashCode（已反推出種子）"));
+            }
+            if (hit(md5)) {
+                names.add(I18n.t("MD5 of a decimal number below 2^31 (number recovered)", "對 2^31 以下的十進位數字取 MD5（已反推出數字）"));
             }
             return String.join(", ", names);
         }
@@ -248,13 +269,15 @@ final class PredictabilityCheck {
      */
     static Result run(RndGenerator gen, OutputFormat fmt, int[] positions, int n, Supplier<RndGenerator> fresh) {
         Result r = new Result();
+        List<BigInteger> firsts = new ArrayList<>();
         if (fresh != null) {
             r.restart = restart(fresh, n);
-            starts(r, fresh, positions.length);
+            firsts = starts(r, fresh, fmt, positions.length);
         }
         int len = positions.length == 0 ? 0 : (positions[0] + 8) / 8;
         if (len < 4) {
             r.skipReason = I18n.t("the random field is shorter than 32 bits", "亂數欄位短於 32 bits");
+            sha1prngSearch(r, fresh, firsts);
             return r;
         }
         List<byte[]> vals = new ArrayList<>();
@@ -271,6 +294,7 @@ final class PredictabilityCheck {
         r.values = vals.size();
         if (vals.size() < MIN_PAIRS + 1) {
             r.skipReason = I18n.t("too few usable values", "可用的值太少");
+            sha1prngSearch(r, fresh, firsts);
             return r;
         }
         r.tested = true;
@@ -346,7 +370,46 @@ final class PredictabilityCheck {
             r.rows.add(tlr32Row("nextBytes", le, perThread, GOLDEN_GAMMA));
             r.rows.add(tlr32Row("nextInt", be, perThread, GOLDEN_GAMMA));
         }
+
+        // the two exhaustive searches last, and only when the quick checks above found nothing
+        sha1prngSearch(r, fresh, firsts);
+        // MD5 of a decimal number below 2^31 (2^31 digests)
+        if (seedSearch && r.md5Skip == null) {
+            if (len < 8) {
+                r.md5Skip = I18n.t("the random field is shorter than 64 bits", "亂數欄位短於 64 bits");
+            } else if (r.detected()) {
+                r.md5Skip = I18n.t("not needed, already predictable", "不需要，已可被預測");
+            } else {
+                r.md5 = SeedSearch.md5Decimal(vals.subList(0, Math.min(vals.size(), MAX_PAIRS)));
+            }
+        }
         return r;
+    }
+
+    /** False skips the two exhaustive seed searches (about 1.5 minutes in all on 8 cores). */
+    static boolean seedSearch = true;
+
+    /** SHA1PRNG seeded with a number: 2^31 + 2^24 seeds against the first value of each start. */
+    private static void sha1prngSearch(Result r, Supplier<RndGenerator> fresh, List<BigInteger> firsts) {
+        if (!seedSearch) {
+            r.sha1prngSkip = r.md5Skip = I18n.t("turned off (--no-seed-search)", "已關閉（--no-seed-search）");
+        } else if (fresh == null || firsts.size() < 2) {
+            r.sha1prngSkip = I18n.t("the generator cannot be started again", "受測程式無法重新啟動");
+        } else if (r.detected()) {
+            r.sha1prngSkip = I18n.t("not needed, already predictable", "不需要，已可被預測");
+        } else {
+            int bits = firsts.stream().mapToInt(BigInteger::bitLength).max().orElse(0);
+            if (bits < 63) {
+                r.sha1prngSkip = I18n.t("the value is shorter than 63 bits", "回傳值短於 63 bits");
+            } else {
+                int flen = (bits + 7) / 8;
+                List<byte[]> fb = new ArrayList<>();
+                for (BigInteger v : firsts) {
+                    fb.add(SeedSearch.bytes(v, flen));
+                }
+                r.sha1prng = SeedSearch.sha1prng(fb, r.seedFrom, r.seedTo);
+            }
+        }
     }
 
     /** Thread.threadId() exists only from JDK 19; getId() returns the same value and runs on JDK 17. */
@@ -392,9 +455,12 @@ final class PredictabilityCheck {
      * entropy (the clock in milliseconds, a process id, a small counter) makes different starts produce the
      * same value; a good generator repeats a value only by chance (birthday bound over the field size).
      */
-    private static void starts(Result r, Supplier<RndGenerator> fresh, int fieldBits) {
+    private static List<BigInteger> starts(Result r, Supplier<RndGenerator> fresh, OutputFormat fmt, int fieldBits) {
         java.util.Set<String> seen = new java.util.HashSet<>();
+        List<BigInteger> firsts = new ArrayList<>();
         int count = 0, dups = 0;
+        // a seed taken from the clock lies between these two times (plus whatever is added to it)
+        r.seedFrom = System.currentTimeMillis() - 60_000;
         try {
             for (int i = 0; i < STARTS; i++) {
                 String v;
@@ -407,13 +473,23 @@ final class PredictabilityCheck {
                 if (!seen.add(v)) {
                     dups++;
                 }
+                try {
+                    BigInteger b = fmt.parse(v);
+                    if (b.signum() >= 0) {
+                        firsts.add(b);
+                    }
+                } catch (Exception e) {
+                    // malformed values are reported by part 1
+                }
             }
         } catch (RuntimeException e) {
-            return;
+            return new ArrayList<>();
         }
+        r.seedTo = System.currentTimeMillis() + 1_000 + SeedSearch.HASH_RANGE;
         r.starts = count;
         r.startDups = dups;
         r.startExpected = (double) count * (count - 1) / 2 / Math.pow(2, Math.max(1, fieldBits));
+        return firsts;
     }
 
     static void print(Result r, PrintStream out) {
@@ -455,12 +531,38 @@ final class PredictabilityCheck {
                         row.detected() ? "  <- " + row.generator() : "");
             }
         }
+        out.println(I18n.t("  SHA1PRNG seed search: every seed in [start time, start time + 2^31) and below 2^24 is tried",
+                "  SHA1PRNG 種子搜尋：試遍 [啟動時間, 啟動時間 + 2^31) 與 2^24 以下的每個種子"));
+        out.println(I18n.t("            (setSeed(number) before first use, e.g. EJBCA before 2016: clock + hashCode); its first",
+                "          （第一次取值前 setSeed(數字)，例如 2016 年前的 EJBCA：時間 + hashCode），"));
+        out.println(I18n.t("            output is compared with the first value of each start above.",
+                "          比對上面每次啟動的第一個值。"));
+        printSearch(out, r.sha1prng, r.sha1prngSkip, I18n.t("starts explained", "次啟動可由種子算出"),
+                r.sha1prng == null ? "" : I18n.t("  e.g. seed ", "  例：種子 ") + r.sha1prng.example()
+                        + (r.sha1prng.example() >= r.seedFrom ? I18n.t(" = start time + ", " = 啟動時間 + ") + (r.sha1prng.example() - r.seedFrom - 60_000) + " ms" : "")
+                        + ", " + r.sha1prng.layout());
+        out.println(I18n.t("  MD5 search: MD5 of the decimal text of every number below 2^31, compared with the low 64 bits",
+                "  MD5 搜尋：對 2^31 以下每個數字的十進位文字取 MD5，比對連續回傳值的低 64 bits"));
+        out.println(I18n.t("            of consecutive values (e.g. SHECA: MD5 of a counter).", "          （例如 SHECA：對計數器取 MD5）。"));
+        printSearch(out, r.md5, r.md5Skip, I18n.t("values explained", "個值可由數字算出"),
+                r.md5 == null ? "" : I18n.t("  e.g. number ", "  例：數字 ") + r.md5.example() + ", " + r.md5.layout());
         out.println(I18n.t("  Result : ", "  結果 : ") + (r.detected()
                 ? I18n.t("FAIL. Predictable: ", "不通過。可被預測：") + r.found()
                         + I18n.t(". It does not come from a properly seeded CSPRNG.", "。不是來自正確取種子的密碼學安全亂數產生器（CSPRNG）。")
-                : I18n.t("not detected (covers java.util.Random, ThreadLocalRandom, SplittableRandom, fixed and clock-based seeds only;",
-                        "未偵測到（只涵蓋 java.util.Random、ThreadLocalRandom、SplittableRandom、種子固定與取自時間；")
+                : I18n.t("not detected (covers java.util.Random, ThreadLocalRandom, SplittableRandom, fixed and clock-based seeds,",
+                        "未偵測到（只涵蓋 java.util.Random、ThreadLocalRandom、SplittableRandom、種子固定與取自時間、")
+                        + I18n.t(" SHA1PRNG seeded with a small number and MD5 of a number below 2^31 only;",
+                                "以小範圍數字當種子的 SHA1PRNG、對 2^31 以下數字取 MD5；")
                         + I18n.t(" other non-cryptographic generators may still go unnoticed).", "其他非密碼學亂數產生器仍可能無法發現）。")));
         out.println();
+    }
+
+    private static void printSearch(PrintStream out, SeedSearch.Hit h, String skip, String what, String example) {
+        if (h == null) {
+            out.println(I18n.t("            skipped: ", "          略過：") + (skip == null ? I18n.t("no usable values", "沒有可用的值") : skip));
+            return;
+        }
+        out.printf(Locale.ROOT, I18n.t("            ", "          ") + "%,d / %,d %s%s%n", h.matched(), h.compared(), what,
+                Result.hit(h) ? example + "  <- " + I18n.t("predictable", "可被預測") : "");
     }
 }

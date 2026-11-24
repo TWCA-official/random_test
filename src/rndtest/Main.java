@@ -20,7 +20,7 @@ public final class Main {
     private Main() {}
 
     /** Version of the tool; shown in every report. */
-    public static final String VERSION = "1.0.0";
+    public static final String VERSION = "1.1.0";
 
     public static void main(String[] args) throws Exception {
         if (args.length == 0) {
@@ -44,6 +44,7 @@ public final class Main {
         }
         String lang = opt.getOrDefault("lang", "en").toLowerCase(Locale.ROOT).replace('_', '-');
         I18n.zh = lang.equals("zh") || lang.equals("zh-tw");
+        PredictabilityCheck.seedSearch = !opt.containsKey("no-seed-search");
         PrintStream out = System.out;
         if (args[0].equals("check") && !opt.containsKey("report") && !positional.isEmpty()
                 && positional.get(0).endsWith(".java")) {
@@ -87,13 +88,16 @@ public final class Main {
                               --generator <name|class>  instead of a file: a built-in generator (GOOD, RAND32,
                                                         NOZERO, DUP, SIGNED_ABS, MOD10, JRANDOM_BYTES,
                                                         JRANDOM_LONG, TLR_LONG, TLR_BYTES, SR_LONG,
-                                                        SR_BYTES, FIXED_SEED, HASH31) or a class
+                                                        SR_BYTES, FIXED_SEED, HASH31, TIME_HASH_SEED,
+                                                        MD5_COUNTER) or a class
                                                         implementing rndtest.RndGenerator
                               --samples <n>             calls in the structural phase (default 200000)
                               --sequences <m>           SP 800-22 sequences (default 100)
                               --bits <n>                bits per sequence (default 1048576)
                               --required-bits <n>       same as N, for use with --generator (default 64)
                               --skip-nist               structural phase only
+                              --no-seed-search          skip the SHA1PRNG seed and MD5 number searches
+                                                        (exhaustive, about 1.5 minutes on 8 cores)
                               --rounds <n>              maximum number of samples for a test that misses (default 3)
                               --report <file>           also write the report to a file
                               --lang zh                 Traditional Chinese output (default: English)
@@ -331,9 +335,11 @@ public final class Main {
         out.println(I18n.t("            that it is unpredictable. A PASS is not proof that the generator is cryptographically secure;",
                 "        「通過」不代表亂數產生器在密碼學上安全；附加檢查只抓得到 java.util.Random、ThreadLocalRandom、"));
         out.println(I18n.t("            the additional checks only catch java.util.Random, ThreadLocalRandom, SplittableRandom, fixed and clock-based",
-                "        SplittableRandom、種子固定與種子取自時間，其他可被預測的產生器仍可能通過。亂數源請使用 SecureRandom 或 HSM。"));
+                "        SplittableRandom、種子固定與種子取自時間、以小範圍數字當種子的 SHA1PRNG、對 2^31 以下數字取 MD5，"));
+        out.println(I18n.t("            seeds, SHA1PRNG seeded with a small number and MD5 of a number below 2^31. Other predictable generators",
+                "        其他可被預測的產生器仍可能通過。亂數源請使用 SecureRandom 或 HSM。"));
         if (!I18n.zh) {
-            out.println("            seeds. Other predictable generators can still pass.");
+            out.println("            can still pass.");
         }
         out.println("=".repeat(88));
         return pass ? 0 : 1;
@@ -458,7 +464,11 @@ public final class Main {
         for (FaultyGenerator.Fault f : FaultyGenerator.Fault.values()) {
             FaultyGenerator g = new FaultyGenerator(f);
             Analyzer.Report rep = Analyzer.analyze(g, OutputFormat.DEC, samples, 64, quiet);
+            // the exhaustive seed searches take minutes: only where part 1 found nothing
+            boolean search = PredictabilityCheck.seedSearch;
+            PredictabilityCheck.seedSearch = search && rep.structuralPass && !rep.shortfall;
             PredictabilityCheck.Result pr = PredictabilityCheck.run(g, OutputFormat.DEC, field64, 200, freshFactory(g));
+            PredictabilityCheck.seedSearch = search;
             boolean predictable = pr.detected();
             if (predictable) {
                 rep.failures.add(I18n.t("predictable (additional check): ", "可被預測（附加檢查）：") + pr.found());

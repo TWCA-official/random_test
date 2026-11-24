@@ -60,8 +60,50 @@ public final class SelfTest {
         out.printf(Locale.ROOT, "  %-44s %10.6f%n", "OverlappingTemplate (Rev. 1a pi)", find(r, "OverlappingTemplate"));
         out.printf(Locale.ROOT, "  %-44s %10.6f%n", "LinearComplexity (pi_0 = 1/96)", find(r, "LinearComplexity"));
         out.println();
+        out.println("== Seed searches ==");
+        seedSearch(out);
+        out.println();
         out.println(failures == 0 ? "SELF-TEST PASSED" : "SELF-TEST: " + failures + " MISMATCH(ES)");
         return failures == 0;
+    }
+
+    /** SeedSearch's model of SHA1PRNG must give what SecureRandom gives; its decimal counter must be exact. */
+    private static void seedSearch(PrintStream out) {
+        try {
+            int bad = 0;
+            long[] seeds = {1, 255, 12345, 1_700_000_000_000L, (1L << 40) + 7, Long.MAX_VALUE};
+            for (long seed : seeds) {
+                java.security.SecureRandom s = java.security.SecureRandom.getInstance("SHA1PRNG");
+                s.setSeed(seed);
+                byte[] b = new byte[8];
+                s.nextBytes(b);
+                if (new BigInteger(1, b).longValue() != SeedSearch.sha1prngFirst(seed)) {
+                    bad++;
+                }
+            }
+            out.printf(Locale.ROOT, "  %-44s %10d  expected %10d  %s%n", "SHA1PRNG first output vs SecureRandom",
+                    seeds.length - bad, seeds.length, bad == 0 ? "ok" : "MISMATCH");
+            long[] nums = {0, 9, 10, 99, 4_150_381, 1_780_570_662L, 4_294_967_295L};
+            int badMd5 = 0;
+            for (long n : nums) {
+                if (!java.util.Arrays.equals(SeedSearch.md5Decimal(n), SeedSearch.md5DecimalFast(n))) {
+                    badMd5++;
+                }
+            }
+            out.printf(Locale.ROOT, "  %-44s %10d  expected %10d  %s%n", "MD5 written out vs MessageDigest",
+                    nums.length - badMd5, nums.length, badMd5 == 0 ? "ok" : "MISMATCH");
+            bad += badMd5;
+            boolean counter = SeedSearch.decimalCounterOk();
+            out.printf(Locale.ROOT, "  %-44s %10s  expected %10s  %s%n", "MD5 search decimal counter (300,000 numbers)",
+                    counter ? "same" : "differs", "same", counter ? "ok" : "MISMATCH");
+            if (!counter) {
+                bad++;
+            }
+            failures += bad;
+        } catch (java.security.NoSuchAlgorithmException e) {
+            out.println("  SHA1PRNG or MD5 not available: " + e.getMessage());
+            failures++;
+        }
     }
 
     private static double find(List<Nist80022.Result> results, String key) {
