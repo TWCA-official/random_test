@@ -94,6 +94,15 @@ check.bat <File.java> [N] [options]
 | `--rounds <n>` | maximum number of samples for an SP 800-22 test that misses (default 3) |
 | `--skip-nist` | skip SP 800-22 (part 1 and the additional checks only) |
 | `--no-seed-search` | skip the two exhaustive searches of the additional checks (SHA1PRNG seed, MD5 number) |
+| `--threads <n>` | use at most n threads (default: every processor); see [CPU use](#cpu-use) |
+
+#### CPU use
+
+SP 800-22 and the two searches of the additional checks use every processor (on 8 cores / 16 threads the
+searches take about 1.5 minutes). The tool always runs at the lowest thread priority: other programs such as a
+browser get the processors first when they need them, and the tool uses whatever is left, so an idle computer
+is not slowed down. To keep processors free all the time, limit the threads, e.g. `--threads 4`; the run then
+takes longer in proportion. `--no-seed-search` skips the searches altogether.
 
 #### Input file format
 
@@ -131,7 +140,7 @@ A correct generator (`test_case/test_secure_random.java`):
 > check.bat test_case\test_secure_random.java
 ========================================================================================
 Randomness Test Report
-  Tool version : 1.1.0
+  Tool version : 1.2.0
   Under test   : test_case\test_secure_random.java
              method only, wrapped in the built-in class (imports java.math, java.util, java.text, java.security, java.nio, java.time)
   Value format : decimal (detected)
@@ -195,7 +204,7 @@ CONCLUSION: PASS. Each value carries 64 random bits (required >= 64), and passes
 > check.bat test_case\test_java_random.java
 ========================================================================================
 Randomness Test Report
-  Tool version : 1.1.0
+  Tool version : 1.2.0
   Under test   : test_case\test_java_random.java
              method only, wrapped in the built-in class (imports java.math, java.util, java.text, java.security, java.nio, java.time)
   Value format : decimal (detected)

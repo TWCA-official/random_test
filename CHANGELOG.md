@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.2.0 - 2026-11-24
+
+### New features/enhancements
+
+- `--threads <n>` limits the number of threads used by SP 800-22 and the searches (default: every processor).
+- The tool runs at the lowest thread priority, so a browser or other interactive program stays responsive
+  during a run; an idle computer still runs it at full speed.
+
 ## 1.1.0 - 2026-11-24
 
 Two kinds of serial generator found in [Bugzilla 2085752](https://bugzilla.mozilla.org/show_bug.cgi?id=2085752)

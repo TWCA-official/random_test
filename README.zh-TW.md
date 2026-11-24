@@ -87,6 +87,14 @@ check.bat <檔案.java> [N] [選項]
 | `--rounds <n>` | SP 800-22 檢定未達標時最多檢測幾批樣本（預設 3） |
 | `--skip-nist` | 略過 SP 800-22（只做第 1 部分與附加檢查） |
 | `--no-seed-search` | 略過附加檢查中的兩項窮舉搜尋（SHA1PRNG 種子、MD5 數字） |
+| `--threads <n>` | 最多使用 n 個執行緒（預設使用全部處理器）；見 [CPU 使用](#cpu-使用) |
+
+#### CPU 使用
+
+SP 800-22 與附加檢查的兩項搜尋會使用全部處理器（8 核心／16 執行緒時，搜尋約 1.5 分鐘）。
+工具一律以最低的執行緒優先權執行：瀏覽器等其他程式需要 CPU 時會優先取得，工具只用剩下的部分，
+電腦閒置時則照常全速執行。若要一直保留部分處理器，可限制執行緒數，例如 `--threads 4`，
+執行時間會依比例變長。`--no-seed-search` 可完全略過這兩項搜尋。
 
 #### 輸入檔格式
 
@@ -123,7 +131,7 @@ bit 0 是轉換後整數的最低位；最長支援 1024 bits。
 > check.bat test_case\test_secure_random.java --lang zh
 ========================================================================================
 亂數亂度檢測報告
-  工具版本 : 1.1.0
+  工具版本 : 1.2.0
   受測程式 : test_case\test_secure_random.java
              只有方法本體，已包進內建外殼（自動 import java.math, java.util, java.text, java.security, java.nio, java.time）
   回傳格式 : 十進位整數（自動判斷）
@@ -185,7 +193,7 @@ bit 0 是轉換後整數的最低位；最長支援 1024 bits。
 > check.bat test_case\test_java_random.java --lang zh
 ========================================================================================
 亂數亂度檢測報告
-  工具版本 : 1.1.0
+  工具版本 : 1.2.0
   受測程式 : test_case\test_java_random.java
              只有方法本體，已包進內建外殼（自動 import java.math, java.util, java.text, java.security, java.nio, java.time）
   回傳格式 : 十進位整數（自動判斷）

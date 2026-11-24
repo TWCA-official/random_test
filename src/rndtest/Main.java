@@ -20,7 +20,7 @@ public final class Main {
     private Main() {}
 
     /** Version of the tool; shown in every report. */
-    public static final String VERSION = "1.1.0";
+    public static final String VERSION = "1.2.0";
 
     public static void main(String[] args) throws Exception {
         if (args.length == 0) {
@@ -45,6 +45,23 @@ public final class Main {
         String lang = opt.getOrDefault("lang", "en").toLowerCase(Locale.ROOT).replace('_', '-');
         I18n.zh = lang.equals("zh") || lang.equals("zh-tw");
         PredictabilityCheck.seedSearch = !opt.containsKey("no-seed-search");
+        // before the first parallel stream: the common pool reads these when it is created
+        if (opt.containsKey("threads")) {
+            int threads = 0;
+            try {
+                threads = Integer.parseInt(opt.get("threads"));
+            } catch (NumberFormatException e) {
+                // reported below
+            }
+            if (threads < 1) {
+                System.err.println(I18n.t("--threads needs a positive integer: ", "--threads 必須是正整數：") + opt.get("threads"));
+                System.exit(2);
+            }
+            // a parallel stream runs on the pool's workers plus the calling thread
+            System.setProperty("java.util.concurrent.ForkJoinPool.common.parallelism", String.valueOf(threads - 1));
+        }
+        System.setProperty("java.util.concurrent.ForkJoinPool.common.threadFactory", LowPriorityThreads.class.getName());
+        Thread.currentThread().setPriority(Thread.MIN_PRIORITY);
         PrintStream out = System.out;
         if (args[0].equals("check") && !opt.containsKey("report") && !positional.isEmpty()
                 && positional.get(0).endsWith(".java")) {
@@ -98,6 +115,8 @@ public final class Main {
                               --skip-nist               structural phase only
                               --no-seed-search          skip the SHA1PRNG seed and MD5 number searches
                                                         (exhaustive, about 1.5 minutes on 8 cores)
+                              --threads <n>             use at most n threads (default: every processor;
+                                                        the tool always runs at the lowest priority)
                               --rounds <n>              maximum number of samples for a test that misses (default 3)
                               --report <file>           also write the report to a file
                               --lang zh                 Traditional Chinese output (default: English)
