@@ -107,6 +107,116 @@ check.bat <File.java> [N] [options]
 | `--skip-nist` | skip SP 800-22 (part 1 and the additional checks only) |
 | `--no-seed-search` | skip the searches of the additional checks (clock seed, SHA1PRNG seed, MD5/SHA-1/SHA-256 number) |
 | `--no-range-check` | the values are not certificate serial numbers: do not require 0 < value < 2^159 |
+| `--threads <n>` | use at most n threads (default: every processor); see [CPU use](#cpu-use) |
+
+#### CPU use
+
+SP 800-22 and the searches of the additional checks use every processor (with 16 threads the searches take
+about 3.5 minutes). The tool always runs at the lowest thread priority: other programs such as a browser get the
+processors first when they need them, and the tool uses whatever is left, so an idle computer is not slowed
+down. To keep processors free all the time, limit the threads, e.g. `--threads 4`; the run then takes longer.
+`--no-seed-search` skips the searches altogether (see the warning below before you use it).
+
+#### Which options do I need? Examples
+
+Write the file first, then N, then the options: `check.bat <File.java> [N] [options]`. The `Under test` line
+at the top of the report shows which file was tested.
+
+The examples use the files in `test_case/`; times were measured with 16 threads.
+
+**1. Check a serial-number generator (most of the time, no option is needed).** The final check of your code
+should always be a run without options.
+
+```
+check.bat test_case\test_secure_random.java
+```
+
+PASS after about 4–5 minutes; the report is printed and saved to `reports\test_secure_random-report.txt`.
+
+**2. A report in Traditional Chinese, saved where you want it.**
+
+```
+check.bat test_case\test_secure_random.java --lang zh --report D:\audit\serial-check-2026-11.txt
+```
+
+**3. Your values are longer than 64 bits and you want to know how many random bits they really carry: give N.**
+A version 4 UUID has 122 random bits:
+
+```
+check.bat test_case\test_ok_uuid.java 122
+check.bat test_case\test_ok_uuid.java 128
+```
+
+The first PASSes; the second FAILs: only 122 bits vary, so the claimed 128-bit field contains 6 fixed bits and
+fails SP 800-22 (about 3.5 minutes).
+
+**4. A quick first look while you are still writing the code: `--skip-nist --no-seed-search`.**
+
+```
+check.bat test_case\test_java_random.java --skip-nist --no-seed-search
+```
+
+FAIL (`java.util.Random`) in about 8 seconds. **A PASS in this mode is not a result.** The searches are exactly
+what catches a seed taken from the clock:
+
+```
+check.bat test_case\test_sha1prng_time_hash_seed_top.java --no-seed-search
+```
+
+This PASSes in about 30 seconds, although the generator is the predictable one of BJCA, GDCA and SECOM
+(Bugzilla 2096163, 2087677, 2096366); without `--no-seed-search` it FAILs (SHA1PRNG seed search). Before you
+rely on a result, run the file without these options (example 1).
+
+**5. Keep the computer responsive during a long run: `--threads`.**
+
+```
+check.bat test_case\test_secure_random.java --threads 4
+```
+
+**6. The `Value format` line of the report is wrong: `--format`.** The format is detected from the first 1,000
+values; force it when, for example, hexadecimal values could be read as decimal.
+
+```
+check.bat test_case\test_ok_ejbca_159bit.java --format hex
+```
+
+**7. Your code needs other jars (an HSM library, Bouncy Castle, ...) or is a complete class: `--classpath`.**
+Put the list in quotes, because `;` separates the entries.
+
+```
+check.bat C:\work\MySerialGenerator.java --classpath "C:\work\lib\bcprov.jar;C:\work\lib\hsm.jar"
+```
+
+**8. The values are not certificate serial numbers (tokens, nonces, DCV random values): `--no-range-check`.**
+A serial number must be greater than 0 and less than 2¹⁵⁹; a 256-bit token is not, so without this option it
+FAILs. Give N as well if the value must carry more than 64 bits:
+
+```
+check.bat C:\work\MyToken.java 128 --no-range-check
+```
+
+**9. Experiments with fewer samples: `--samples`, `--sequences`, `--bits`, `--rounds`.** Smaller numbers make a
+run shorter and detect less; SP 800-22 needs at least 55 sequences (4.2.2). Keep the defaults for a real check.
+
+```
+check.bat test_case\test_secure_random_abs.java --samples 50000 --sequences 55 --rounds 1
+```
+
+FAIL (SP 800-22) in about 3 minutes.
+
+**10. Check many files in a script: the exit code.** `check.bat` returns 0 for PASS, 1 for FAIL and 2 for a
+problem with the input (e.g. the file does not exist). In a `.bat` file use `call`, and `%%f` for the loop
+variable:
+
+``` bat
+@echo off
+for %%f in (test_case\test_java_random*.java test_case\test_sha1prng_fixed_seed.java) do (
+  call check.bat %%f > nul
+  if errorlevel 2 (echo %%f ERROR) else if errorlevel 1 (echo %%f FAIL) else (echo %%f PASS)
+)
+```
+
+Each report is still saved under `reports\`. The four files above print FAIL.
 
 #### Input file format
 
@@ -144,7 +254,7 @@ A correct generator (`test_case/test_secure_random.java`):
 > check.bat test_case\test_secure_random.java
 ========================================================================================
 Randomness Test Report
-  Tool version : 1.3.0
+  Tool version : 1.3.1
   Under test   : test_case\test_secure_random.java
              method only, wrapped in the built-in class (imports java.math, java.util, java.text, java.security, java.nio, java.time)
   Value format : decimal (detected)
@@ -227,7 +337,7 @@ CONCLUSION: PASS. Each value carries 64 random bits (required >= 64), and passes
 > check.bat test_case\test_java_random.java
 ========================================================================================
 Randomness Test Report
-  Tool version : 1.3.0
+  Tool version : 1.3.1
   Under test   : test_case\test_java_random.java
              method only, wrapped in the built-in class (imports java.math, java.util, java.text, java.security, java.nio, java.time)
   Value format : decimal (detected)

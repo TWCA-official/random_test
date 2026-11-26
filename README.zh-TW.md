@@ -95,6 +95,108 @@ check.bat <檔案.java> [N] [選項]
 | `--skip-nist` | 略過 SP 800-22（只做第 1 部分與附加檢查） |
 | `--no-seed-search` | 略過附加檢查中的搜尋（時鐘種子、SHA1PRNG 種子、MD5／SHA-1／SHA-256 數字） |
 | `--no-range-check` | 受測的值不是憑證序號：不檢查 0 < 值 < 2^159 |
+| `--threads <n>` | 最多使用 n 個執行緒（預設使用全部處理器）；見 [CPU 使用](#cpu-使用) |
+
+#### CPU 使用
+
+SP 800-22 與附加檢查的搜尋會使用全部處理器（16 執行緒時搜尋約 3.5 分鐘）。工具一律以最低的執行緒優先權執行：
+瀏覽器等其他程式需要 CPU 時會優先取得，工具只用剩下的部分，電腦閒置時則照常全速執行。若要一直保留部分處理器，
+可限制執行緒數，例如 `--threads 4`，執行時間會變長。`--no-seed-search` 可完全略過搜尋（使用前請先看下面的提醒）。
+
+#### 什麼情況要下什麼參數？範例
+
+順序是先寫檔案、再寫 N、最後才是選項：`check.bat <檔案.java> [N] [選項]`。
+報告開頭的「受測程式」那一行會顯示實際檢測的檔案。
+
+以下範例都用 `test_case/` 裡的檔案；時間為 16 執行緒實測。
+
+**1. 檢查序號產生程式（大部分情況不用加任何參數）。** 程式寫好後的最終檢查，一定要用不加參數的方式跑一次。
+
+```
+check.bat test_case\test_secure_random.java
+```
+
+約 4–5 分鐘後判定通過；報告顯示在畫面上，也存到 `reports\test_secure_random-report.txt`。
+
+**2. 要中文報告，並存到指定位置。**
+
+```
+check.bat test_case\test_secure_random.java --lang zh --report D:\audit\serial-check-2026-11.txt
+```
+
+**3. 回傳值超過 64 bits，想確認實際有幾 bits 亂數：指定 N。** UUID v4 有 122 bits 亂數：
+
+```
+check.bat test_case\test_ok_uuid.java 122
+check.bat test_case\test_ok_uuid.java 128
+```
+
+第一行通過；第二行不通過：只有 122 個 bit 會變動，宣稱的 128-bit 欄位含 6 個固定 bit，SP 800-22 不通過（約 3.5 分鐘）。
+
+**4. 程式還在寫，想先快速看一下：`--skip-nist --no-seed-search`。**
+
+```
+check.bat test_case\test_java_random.java --skip-nist --no-seed-search
+```
+
+約 8 秒就判定不通過（`java.util.Random`）。**但這個模式下的「通過」不算數。** 種子取自時間這類問題，正是靠搜尋抓到的：
+
+```
+check.bat test_case\test_sha1prng_time_hash_seed_top.java --no-seed-search
+```
+
+這行約 30 秒就判定通過，但這正是 BJCA、GDCA、SECOM 那種可被預測的產生器（Bugzilla 2096163、2087677、2096366）；
+拿掉 `--no-seed-search` 就會被 SHA1PRNG 種子搜尋判定不通過。要採信結果前，請用不加這些參數的方式再跑一次（範例 1）。
+
+**5. 跑很久的時候，電腦還要做別的事：`--threads`。**
+
+```
+check.bat test_case\test_secure_random.java --threads 4
+```
+
+**6. 報告的「回傳格式」判斷錯誤：`--format`。** 工具依前 1,000 個值自動判斷格式；
+若判斷錯誤（例如十六進位的值剛好都像十進位），用這個參數指定。
+
+```
+check.bat test_case\test_ok_ejbca_159bit.java --format hex
+```
+
+**7. 程式要用到其他 jar（HSM 函式庫、Bouncy Castle 等），或是完整的類別：`--classpath`。**
+清單請加引號，因為 `;` 是分隔符號。
+
+```
+check.bat C:\work\MySerialGenerator.java --classpath "C:\work\lib\bcprov.jar;C:\work\lib\hsm.jar"
+```
+
+**8. 受測的不是憑證序號（token、nonce、DCV 亂數值）：`--no-range-check`。**
+序號必須大於 0 且小於 2¹⁵⁹；256-bit 的 token 超過這個範圍，不加這個參數會判定不通過。
+值需要超過 64 bits 時一併指定 N：
+
+```
+check.bat C:\work\MyToken.java 128 --no-range-check
+```
+
+**9. 用較少樣本做實驗：`--samples`、`--sequences`、`--bits`、`--rounds`。** 數字越小跑得越快，但偵測力也越低；
+SP 800-22 至少需要 55 條序列（4.2.2）。正式檢查請用預設值。
+
+```
+check.bat test_case\test_secure_random_abs.java --samples 50000 --sequences 55 --rounds 1
+```
+
+約 3 分鐘判定不通過（SP 800-22）。
+
+**10. 用批次檔一次檢查多個檔案：看結束碼。** `check.bat` 通過回傳 0、不通過回傳 1、輸入有問題（例如檔案不存在）回傳 2。
+在 `.bat` 檔裡要用 `call`，迴圈變數寫成 `%%f`：
+
+``` bat
+@echo off
+for %%f in (test_case\test_java_random*.java test_case\test_sha1prng_fixed_seed.java) do (
+  call check.bat %%f > nul
+  if errorlevel 2 (echo %%f ERROR) else if errorlevel 1 (echo %%f FAIL) else (echo %%f PASS)
+)
+```
+
+每個報告一樣會存到 `reports\`。上面這 4 個檔案都會顯示 FAIL。
 
 #### 輸入檔格式
 
@@ -131,7 +233,7 @@ bit 0 是轉換後整數的最低位；最長支援 1024 bits。
 > check.bat test_case\test_secure_random.java --lang zh
 ========================================================================================
 亂數亂度檢測報告
-  工具版本 : 1.3.0
+  工具版本 : 1.3.1
   受測程式 : test_case\test_secure_random.java
              只有方法本體，已包進內建外殼（自動 import java.math, java.util, java.text, java.security, java.nio, java.time）
   回傳格式 : 十進位整數（自動判斷）
@@ -211,7 +313,7 @@ bit 0 是轉換後整數的最低位；最長支援 1024 bits。
 > check.bat test_case\test_java_random.java --lang zh
 ========================================================================================
 亂數亂度檢測報告
-  工具版本 : 1.3.0
+  工具版本 : 1.3.1
   受測程式 : test_case\test_java_random.java
              只有方法本體，已包進內建外殼（自動 import java.math, java.util, java.text, java.security, java.nio, java.time）
   回傳格式 : 十進位整數（自動判斷）

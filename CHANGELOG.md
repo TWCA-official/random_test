@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented in this file.
 
+## 1.3.1 - 2026-11-26
+
+### Bug fixes
+
+- An option without a value (`--skip-nist`, `--no-seed-search`, `--no-range-check`) took the next argument
+  as its value. Written before the file name (`check.bat --skip-nist File.java`), it took the file name, and the
+  tool tested its built-in example generator instead of the file: a broken generator could be reported as PASS.
+  These options now never take a value.
+
+### Changes
+
+- README (en / zh-TW): "Which options do I need?" with an example for each option, using the files in
+  `test_case/` (results and times measured); the `--threads` option and the "CPU use" section, lost in 1.3.0,
+  are back.
+
 ## 1.3.0 - 2026-11-26
 
 An independent check with generators the tool had not seen before (19 cases: 7 correct, 12 broken) found

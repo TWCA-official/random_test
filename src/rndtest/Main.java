@@ -20,7 +20,10 @@ public final class Main {
     private Main() {}
 
     /** Version of the tool; shown in every report. */
-    public static final String VERSION = "1.3.0";
+    public static final String VERSION = "1.3.1";
+
+    /** Options without a value: the next argument (e.g. the file name) is never taken as their value. */
+    private static final java.util.Set<String> SWITCHES = java.util.Set.of("skip-nist", "no-seed-search", "no-range-check");
 
     public static void main(String[] args) throws Exception {
         if (args.length == 0) {
@@ -36,7 +39,7 @@ public final class Main {
         for (int i = 1; i < args.length; i++) {
             if (args[i].startsWith("--")) {
                 String name = args[i].substring(2);
-                boolean hasValue = i + 1 < args.length && !args[i + 1].startsWith("--");
+                boolean hasValue = !SWITCHES.contains(name) && i + 1 < args.length && !args[i + 1].startsWith("--");
                 opt.put(name, hasValue ? args[++i] : "true");
             } else {
                 positional.add(args[i]);
