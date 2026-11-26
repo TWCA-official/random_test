@@ -21,6 +21,70 @@ SP 800-90A Rev. 1 與 SP 800-90B（見[檢測依據與方法論](#檢測依據�
 > **免責聲明：** 本工具依「現狀」提供，TAIWAN-CA Inc. 對其使用與結果不負任何責任。「通過」不代表
 > 產生器安全，用於正式環境前請三思。詳見[免責聲明](#免責聲明)。
 
+## 快速開始
+
+### 步驟 1. 準備 JDK 17 以上，下載工具
+
+```shell
+git clone <repository URL>
+cd random_test
+```
+
+JDK 可從 https://adoptium.net/ 下載；`check.bat` 會自動尋找（見[使用哪一個 JDK](#使用哪一個-jdk)）。
+
+### 步驟 2. 把你的程式貼進範本
+
+在 `random_test` 資料夾建立 `MySerial.java`，把正式環境產生序號的程式貼進 `genRandom()`，最後回傳字串
+（十進位、十六進位或 Base64 都可以）：
+
+```java
+// 可以宣告欄位，例如共用的 SecureRandom
+SecureRandom rnd = new SecureRandom();
+
+String genRandom() {
+    // ↓ 換成你的程式
+    byte[] b = new byte[8];
+    rnd.nextBytes(b);
+    return new BigInteger(1, b).toString();
+}
+```
+
+- `java.math`、`java.util`、`java.security`、`java.nio`、`java.text`、`java.time` 已自動 import。
+- **照正式環境的寫法原樣貼上**，包括 `SecureRandom` 怎麼建立、有沒有 `setSeed()`、怎麼轉成數字。
+  改寫成「比較乾淨」的版本，測到的就不是正式的程式。
+- 已經是完整的 class 也可以直接用（見[輸入檔格式](#輸入檔格式)）。
+
+### 步驟 3. 依你的程式類型，複製對應的指令
+
+| 你的程式 | 可對照的範例 | 指令 |
+| --- | --- | --- |
+| `SecureRandom` 取 bytes，轉成數字或十六進位 | `test_case/test_secure_random.java` | `check.bat MySerial.java --lang zh` |
+| `new BigInteger(159, SecureRandom)`（例如 EJBCA 序號 20 octets） | `test_case/test_ok_ejbca_159bit.java` | `check.bat MySerial.java --lang zh` |
+| 固定前綴（日期、CA 代碼）＋ 亂數 | `test_case/test_ok_date_prefix_64bit.java` | `check.bat MySerial.java --lang zh` |
+| 宣稱超過 64 bits 亂數（例如 128） | `test_case/test_ok_uuid.java`（UUID 為 122） | `check.bat MySerial.java 128 --lang zh` |
+| 要呼叫 HSM、Bouncy Castle 等外部 jar | — | `check.bat MySerial.java --lang zh --classpath "C:\lib\bcprov.jar;C:\lib\hsm.jar"` |
+| 不是憑證序號（token、nonce、DCV 亂數值） | — | `check.bat MyToken.java 128 --no-range-check --lang zh` |
+
+不確定屬於哪一種，就用第一行：`check.bat MySerial.java --lang zh`。
+
+**Linux／macOS**（沒有 `check.bat`；參數相同，`--classpath` 改用 `:` 分隔）：
+
+```shell
+cd random_test
+javac -encoding UTF-8 -d out src/rndtest/*.java
+java -cp out rndtest.Main check MySerial.java --lang zh
+```
+
+### 步驟 4. 看結果
+
+- 正確的程式約 4–5 分鐘跑完；有問題的程式多半 1 分鐘內就被抓到，靠種子搜尋才抓得到的則同樣要 4–5 分鐘。
+- 看報告結尾的 **`總結論：通過`** 或 **`總結論：不通過`**。不通過時，報告會寫出原因
+  （例如 `可被預測：java.util.Random`、還原出的種子），「原始碼提示」會列出相關寫法的行號與 Bugzilla 事故。
+- 報告同時存到 `reports\MySerial-report.txt`。
+- 「通過」代表沒有發現已知的瑕疵模式，不代表產生器一定安全；請搭配原始碼審查（見[安全性聲明](#安全性聲明)）。
+
+其他參數與更多範例見[什麼情況要下什麼參數？範例](#什麼情況要下什麼參數範例)。
+
 ## 安裝
 
 ### 系統需求

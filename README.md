@@ -26,6 +26,73 @@ constructs that caused CA incidents.
 > use or results. A PASS does not prove that a generator is secure; think twice before relying on it
 > in production. See [Disclaimer](#disclaimer).
 
+## Quick start
+
+### Step 1. Install JDK 17 or later and get the tool
+
+```shell
+git clone <repository URL>
+cd random_test
+```
+
+A JDK is available from https://adoptium.net/; `check.bat` finds it (see [Choosing the JDK](#choosing-the-jdk)).
+
+### Step 2. Paste your code into the template
+
+Create `MySerial.java` in the `random_test` folder and put the code that makes your serial numbers in
+production into `genRandom()`. Return a string (decimal, hexadecimal or Base64):
+
+```java
+// Fields are allowed, e.g. a shared SecureRandom
+SecureRandom rnd = new SecureRandom();
+
+String genRandom() {
+    // ↓ replace with your code
+    byte[] b = new byte[8];
+    rnd.nextBytes(b);
+    return new BigInteger(1, b).toString();
+}
+```
+
+- `java.math`, `java.util`, `java.security`, `java.nio`, `java.text` and `java.time` are imported for you.
+- **Paste the production code as it is**, including how the `SecureRandom` is created, any `setSeed()` and how
+  the bytes become a number. A "cleaned up" version tests something other than your production code.
+- A complete class works too (see [Input file format](#input-file-format)).
+
+### Step 3. Copy the command for your kind of code
+
+| Your code | Compare with | Command |
+| --- | --- | --- |
+| `SecureRandom` bytes turned into a number or hex | `test_case/test_secure_random.java` | `check.bat MySerial.java` |
+| `new BigInteger(159, SecureRandom)` (e.g. EJBCA with 20-octet serials) | `test_case/test_ok_ejbca_159bit.java` | `check.bat MySerial.java` |
+| a fixed prefix (date, CA code) + random | `test_case/test_ok_date_prefix_64bit.java` | `check.bat MySerial.java` |
+| claims more than 64 random bits (e.g. 128) | `test_case/test_ok_uuid.java` (a UUID has 122) | `check.bat MySerial.java 128` |
+| calls an HSM, Bouncy Castle or other jars | — | `check.bat MySerial.java --classpath "C:\lib\bcprov.jar;C:\lib\hsm.jar"` |
+| not a certificate serial (token, nonce, DCV random value) | — | `check.bat MyToken.java 128 --no-range-check` |
+
+Not sure? Use the first one: `check.bat MySerial.java`. Add `--lang zh` for a report in Traditional Chinese.
+
+**Linux / macOS** (no `check.bat`; same options, `--classpath` entries separated by `:`):
+
+```shell
+cd random_test
+javac -encoding UTF-8 -d out src/rndtest/*.java
+java -cp out rndtest.Main check MySerial.java
+```
+
+### Step 4. Read the result
+
+- A correct generator takes about 4–5 minutes. Most broken ones are caught within a minute; those only the
+  seed searches catch take 4–5 minutes as well.
+- Look for **`CONCLUSION: PASS`** or **`CONCLUSION: FAIL`** near the end of the report. A FAIL states why
+  (e.g. `Predictable: java.util.Random`, a recovered seed), and the source code notes list the lines involved
+  and the Bugzilla incidents.
+- The report is also saved to `reports\MySerial-report.txt`.
+- A PASS means no known flaw was found, not that the generator is secure; have the code reviewed as well
+  (see [Security notice](#security-notice)).
+
+More options and examples: [Which options do I need? Examples](#which-options-do-i-need-examples).
+
 ## Installation
 
 ### Requirements
