@@ -25,6 +25,12 @@ public final class Analyzer {
     static final double PAIR_Z = 5.5;
     static final double BYTE_P = 1e-5;
     static final int RANK_SAMPLES = 20000;
+    /**
+     * TLS BR 7.1.2 (and S/MIME BR 7.1): serialNumber MUST be greater than zero and less than 2^159. False
+     * (--no-range-check) for random values that are not serial numbers.
+     */
+    static boolean serialRange = true;
+    static final int SERIAL_MAX_BITS = 159;
 
     public static final class Report {
         int requested;
@@ -35,6 +41,10 @@ public final class Analyzer {
         String formatExample;
         int negatives;
         String negativeExample;
+        /** Values equal to zero, and values of 2^159 or more (serial number range of the BR). */
+        int zeros;
+        int tooLarge;
+        String tooLargeExample;
         int minLength = Integer.MAX_VALUE;
         int maxLength;
         int maxBitLength;
@@ -115,6 +125,15 @@ public final class Analyzer {
                     r.formatExample = s.length() > 60 ? s.substring(0, 60) + "..." : s;
                 }
                 continue;
+            }
+            if (serialRange && v.signum() == 0) {
+                r.zeros++;
+            }
+            if (serialRange && v.bitLength() > SERIAL_MAX_BITS) {
+                r.tooLarge++;
+                if (r.tooLargeExample == null) {
+                    r.tooLargeExample = s.length() > 60 ? s.substring(0, 60) + "..." : s;
+                }
             }
             r.minLength = Math.min(r.minLength, s.length());
             r.maxLength = Math.max(r.maxLength, s.length());
@@ -306,6 +325,14 @@ public final class Analyzer {
             out.printf(Locale.ROOT, I18n.t("      %,d returned values are negative, e.g. \"%s\" (a signed conversion loses the top bit)%n", "      %,d 個回傳值是負數，例如 \"%s\"（有號轉換會讓最高位失去亂度）%n"),
                     r.negatives, r.negativeExample);
         }
+        if (r.zeros > 0) {
+            out.printf(Locale.ROOT, I18n.t("      %,d returned values are 0; a serial number MUST be greater than zero (TLS BR 7.1.2)%n",
+                    "      %,d 個回傳值是 0；序號必須大於 0（TLS BR 7.1.2）%n"), r.zeros);
+        }
+        if (r.tooLarge > 0) {
+            out.printf(Locale.ROOT, I18n.t("      %,d returned values are 2^159 or more, e.g. \"%s\"; a serial number MUST be less than 2^159 (TLS BR 7.1.2)%n",
+                    "      %,d 個回傳值大於等於 2^159，例如 \"%s\"；序號必須小於 2^159（TLS BR 7.1.2）%n"), r.tooLarge, r.tooLargeExample);
+        }
         out.println();
     }
 
@@ -367,6 +394,14 @@ public final class Analyzer {
         }
         if (r.negatives > 0) {
             d.add(String.format(Locale.ROOT, I18n.t("%,d negative values", "%,d 個回傳值是負數"), r.negatives));
+        }
+        if (r.zeros > 0) {
+            d.add(String.format(Locale.ROOT, I18n.t("%,d values equal to 0 (serial number not greater than zero)",
+                    "%,d 個回傳值是 0（序號未大於 0）"), r.zeros));
+        }
+        if (r.tooLarge > 0) {
+            d.add(String.format(Locale.ROOT, I18n.t("%,d values of 2^159 or more (serial number not less than 2^159)",
+                    "%,d 個回傳值大於等於 2^159（序號未小於 2^159）"), r.tooLarge));
         }
         return d;
     }

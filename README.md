@@ -3,15 +3,24 @@
 English | [繁體中文](README.zh-TW.md)
 
 random_test is a self-check tool for functions that generate random values, such as certificate serial
-numbers, tokens or identifiers. It applies the NIST SP 800-22 Rev. 1a methodology to a Java
-`String genRandom()` method and tells you whether every value carries at least N random bits
-(default 64).
+numbers, tokens or identifiers. It runs a Java `String genRandom()` method and tells you whether every value
+meets the one sentence the Baseline Requirements set for serial numbers: *"MUST be a non-sequential number
+greater than zero (0) and less than 2¹⁵⁹ containing at least 64 bits of output from a CSPRNG"*. The method
+comes from NIST: SP 800-22 Rev. 1a for the statistical tests, SP 800-90A Rev. 1 and SP 800-90B for what a
+properly seeded generator is (see [Basis and methodology](#basis-and-methodology)).
 
 It is meant for developers who write code such as "take 8 random bytes and turn them into a number or
 a string" and want to know whether the assembly (byte-to-number conversion, sign handling, truncation,
 modulo, encoding, ...) loses randomness along the way. Besides the 15 statistical tests of SP 800-22,
 it runs a structural analysis and additional checks for predictable generators (`java.util.Random`,
-`ThreadLocalRandom`, `SplittableRandom`, fixed seeds and seeds taken from the clock).
+`ThreadLocalRandom`, `SplittableRandom`, fixed seeds and seeds taken from the clock, the SHA1PRNG seed of
+EJBCA before 2016, MD5/SHA-1/SHA-256 of a counter or of the clock), and lists source code notes for
+constructs that caused CA incidents.
+
+> **Scope:** the tool tests the **source code of a generator** (`String genRandom()`), not issued certificates.
+> You need the code that makes the serial numbers (or other random values); if you run a vendor product and
+> cannot see its code, ask the vendor how the values are generated. What the tool does and does not catch is
+> listed under [Additional checks](#additional-checks-predictable-generators-not-part-of-sp-800-22) and [Limitations](#limitations).
 
 > **Disclaimer:** this is a self-check tool provided "as is". TAIWAN-CA Inc. accepts no liability for its
 > use or results. A PASS does not prove that a generator is secure; think twice before relying on it
@@ -73,7 +82,10 @@ git pull
 
 `check.bat` tests one `.java` file and prints a report, which is also saved as UTF-8 to
 `reports\<File>-report.txt`. The exit code is 0 for PASS, 1 for FAIL and 2 for a problem with the input
-or no suitable JDK. A run takes about 20–60 s.
+or no suitable JDK. When no check finds anything (as with a correct generator) a run takes about 4–5 minutes, about 3.5 of them
+for the exhaustive searches at the end (measured with 16 threads; the clock seed search adds a few seconds);
+with `--no-seed-search` about 20–60 s.
+A program caught by a quick check takes about 20–60 s.
 
 ### check.bat
 
@@ -93,16 +105,8 @@ check.bat <File.java> [N] [options]
 | `--sequences <m>` / `--bits <n>` | SP 800-22 sequences and bits per sequence (default 100 and 1,048,576) |
 | `--rounds <n>` | maximum number of samples for an SP 800-22 test that misses (default 3) |
 | `--skip-nist` | skip SP 800-22 (part 1 and the additional checks only) |
-| `--no-seed-search` | skip the two exhaustive searches of the additional checks (SHA1PRNG seed, MD5 number) |
-| `--threads <n>` | use at most n threads (default: every processor); see [CPU use](#cpu-use) |
-
-#### CPU use
-
-SP 800-22 and the two searches of the additional checks use every processor (on 8 cores / 16 threads the
-searches take about 1.5 minutes). The tool always runs at the lowest thread priority: other programs such as a
-browser get the processors first when they need them, and the tool uses whatever is left, so an idle computer
-is not slowed down. To keep processors free all the time, limit the threads, e.g. `--threads 4`; the run then
-takes longer in proportion. `--no-seed-search` skips the searches altogether.
+| `--no-seed-search` | skip the searches of the additional checks (clock seed, SHA1PRNG seed, MD5/SHA-1/SHA-256 number) |
+| `--no-range-check` | the values are not certificate serial numbers: do not require 0 < value < 2^159 |
 
 #### Input file format
 
@@ -140,19 +144,24 @@ A correct generator (`test_case/test_secure_random.java`):
 > check.bat test_case\test_secure_random.java
 ========================================================================================
 Randomness Test Report
-  Tool version : 1.2.0
+  Tool version : 1.3.0
   Under test   : test_case\test_secure_random.java
              method only, wrapped in the built-in class (imports java.math, java.util, java.text, java.security, java.nio, java.time)
   Value format : decimal (detected)
   Test time    : 2026-11-23T12:31:55
   Requirement  : at least 64 random bits per value
+  Basis        : TLS BR 7.1.2 serialNumber: "MUST be a non-sequential number greater than zero (0)
+                 and less than 2^159 containing at least 64 bits of output from a CSPRNG"
+  Method       : NIST SP 800-22 Rev. 1a (statistical tests; 1.1.2: the seed must not be derivable
+                 from the output), SP 800-90A Rev. 1 8.6 (seeding a DRBG), SP 800-90B 3.1.4 (restarts)
 ========================================================================================
 Part 1: structural analysis
   ...
     samples 200,000   string length 14..20   max bit length 64
     RRRRRRRR RRRRRRRR RRRRRRRR RRRRRRRR RRRRRRRR RRRRRRRR RRRRRRRR RRRRRRRR
     varying bits 64   linearly independent 64   biased 0   correlated bit pairs 0   non-uniform bytes 0   collisions 0
-  Effective random bits observed: 64 (required: 64)
+  Varying bits observed: 64 (required: 64)
+  This is an upper bound: counter and clock bits vary too. SP 800-22 in part 2 decides how many are random.
   ...
   Part 1 result: PASS
 
@@ -179,21 +188,35 @@ Additional checks: is the output predictable? (not part of SP 800-22)
     SplittableRandom   nextBytes           from byte 0  predictable 0 / 400
     ThreadLocalRandom  nextBytes           from byte 0  predictable 0 / 799
     ThreadLocalRandom  nextInt             from byte 0  predictable 0 / 799
+  Clock seed search: the clock read while each start ran (ms, s, us, nanoTime; as a number, decimal
+            text or yyyyMMddHHmmss[SSS]) is tried as the SHA1PRNG seed and as MD5/SHA-1/SHA-256 input,
+            against the first value of that start (the 8 starts with the narrowest windows).
+            0 / 8 starts explained
   SHA1PRNG seed search: every seed in [start time, start time + 2^31) and below 2^24 is tried
   ...
             0 / 300 starts explained
   MD5 search: MD5 of the decimal text of every number below 2^31, compared with the low 64 bits
   ...
             0 / 400 values explained
-  Result : not detected (covers java.util.Random, ThreadLocalRandom, SplittableRandom, fixed and clock-based seeds, SHA1PRNG seeded with a small number and MD5 of a number below 2^31 only; other non-cryptographic generators may still go unnoticed).
+  SHA-1 / SHA-256 search: the same with SHA-1 and SHA-256 (whole digest or cut to 8..32 bytes),
+            run when MD5 explains nothing.
+            0 / 400 SHA-1 values explained
+            0 / 400 SHA-256 values explained
+  Result : not detected (covers java.util.Random, ThreadLocalRandom, SplittableRandom, fixed and clock-based seeds, a seed or hash input read from the clock at start-up, SHA1PRNG seeded with a small number and MD5/SHA-1/SHA-256 of a number below 2^31 only; other non-cryptographic generators may still go unnoticed).
+
+Source code notes (hints for the reviewer from reading the code; they do not change the result)
+  none
 
 ========================================================================================
 CONCLUSION: PASS. Each value carries 64 random bits (required >= 64), and passes SP 800-22.
             Warning: statistical tests can only show that output is non-random; they cannot prove
             that it is unpredictable. A PASS is not proof that the generator is cryptographically secure;
             the additional checks only catch java.util.Random, ThreadLocalRandom, SplittableRandom, fixed and clock-based
-            seeds, SHA1PRNG seeded with a small number and MD5 of a number below 2^31. Other predictable generators
-            can still pass.
+            seeds, SHA1PRNG seeded with a small number and MD5/SHA-1/SHA-256 of a number below 2^31, and a seed or
+            hash input read from the clock at start-up. Other predictable generators, a DRBG seeded once
+            and never reseeded, or a state repeated by a restored virtual machine snapshot can still pass
+            (see the source code notes above). Use SecureRandom or an HSM (SP 800-90A Rev. 1 8.6.3, 8.6.5:
+            the seed must come from an approved randomness source with at least the security strength).
 ========================================================================================
 ```
 
@@ -204,19 +227,24 @@ CONCLUSION: PASS. Each value carries 64 random bits (required >= 64), and passes
 > check.bat test_case\test_java_random.java
 ========================================================================================
 Randomness Test Report
-  Tool version : 1.2.0
+  Tool version : 1.3.0
   Under test   : test_case\test_java_random.java
              method only, wrapped in the built-in class (imports java.math, java.util, java.text, java.security, java.nio, java.time)
   Value format : decimal (detected)
   Test time    : 2026-11-23T12:33:02
   Requirement  : at least 64 random bits per value
+  Basis        : TLS BR 7.1.2 serialNumber: "MUST be a non-sequential number greater than zero (0)
+                 and less than 2^159 containing at least 64 bits of output from a CSPRNG"
+  Method       : NIST SP 800-22 Rev. 1a (statistical tests; 1.1.2: the seed must not be derivable
+                 from the output), SP 800-90A Rev. 1 8.6 (seeding a DRBG), SP 800-90B 3.1.4 (restarts)
 ========================================================================================
 Part 1: structural analysis
   ...
     samples 200,000   string length 14..20   max bit length 64
     RRRRRRRR RRRRRRRR RRRRRRRR RRRRRRRR RRRRRRRR RRRRRRRR RRRRRRRR RRRRRRRR
     varying bits 64   linearly independent 64   biased 0   correlated bit pairs 0   non-uniform bytes 0   collisions 0
-  Effective random bits observed: 64 (required: 64)
+  Varying bits observed: 64 (required: 64)
+  This is an upper bound: counter and clock bits vary too. SP 800-22 in part 2 decides how many are random.
   ...
   Part 1 result: PASS
 
@@ -243,13 +271,25 @@ Additional checks: is the output predictable? (not part of SP 800-22)
     SplittableRandom   nextBytes           from byte 0  predictable 0 / 400
     ThreadLocalRandom  nextBytes           from byte 0  predictable 0 / 799
     ThreadLocalRandom  nextInt             from byte 0  predictable 0 / 799
+  Clock seed search: the clock read while each start ran (ms, s, us, nanoTime; as a number, decimal
+            text or yyyyMMddHHmmss[SSS]) is tried as the SHA1PRNG seed and as MD5/SHA-1/SHA-256 input,
+            against the first value of that start (the 8 starts with the narrowest windows).
+            skipped: not needed, already predictable
   SHA1PRNG seed search: every seed in [start time, start time + 2^31) and below 2^24 is tried
   ...
             skipped: not needed, already predictable
   MD5 search: MD5 of the decimal text of every number below 2^31, compared with the low 64 bits
   ...
             skipped: not needed, already predictable
+  SHA-1 / SHA-256 search: the same with SHA-1 and SHA-256 (whole digest or cut to 8..32 bytes),
+            run when MD5 explains nothing.
+            skipped: not needed, already predictable
   Result : FAIL. Predictable: java.util.Random. It does not come from a properly seeded CSPRNG.
+
+Source code notes (hints for the reviewer from reading the code; they do not change the result)
+  line 4: java.util.Random, Math.random(), ThreadLocalRandom, SplittableRandom or a commons-lang random helper
+        is not a CSPRNG; TLS BR 7.1.2 requires 64 bits of output from a CSPRNG (Bugzilla 2085769:
+        java.util.Random).
 
 ========================================================================================
 CONCLUSION: FAIL. The output is predictable (additional check): java.util.Random.
@@ -259,8 +299,11 @@ CONCLUSION: FAIL. The output is predictable (additional check): java.util.Random
             Warning: statistical tests can only show that output is non-random; they cannot prove
             that it is unpredictable. A PASS is not proof that the generator is cryptographically secure;
             the additional checks only catch java.util.Random, ThreadLocalRandom, SplittableRandom, fixed and clock-based
-            seeds, SHA1PRNG seeded with a small number and MD5 of a number below 2^31. Other predictable generators
-            can still pass.
+            seeds, SHA1PRNG seeded with a small number and MD5/SHA-1/SHA-256 of a number below 2^31, and a seed or
+            hash input read from the clock at start-up. Other predictable generators, a DRBG seeded once
+            and never reseeded, or a state repeated by a restored virtual machine snapshot can still pass
+            (see the source code notes above). Use SecureRandom or an HSM (SP 800-90A Rev. 1 8.6.3, 8.6.5:
+            the seed must come from an approved randomness source with at least the security strength).
 ========================================================================================
 ```
 
@@ -320,7 +363,40 @@ without arguments to list all options.
   from the clock (see [Additional checks](#additional-checks-predictable-generators-not-part-of-sp-800-22)), but other predictable generators can still pass.
 - Choosing a cryptographically secure source (e.g. `SecureRandom`, an HSM, a DRBG per
   SP 800-90A) remains your responsibility. Entropy assessment of a noise source is covered by
-  SP 800-90B, which this tool does not implement.
+  SP 800-90B, which this tool does not implement (it borrows only the idea of the restart tests, 3.1.4).
+
+## Basis and methodology
+
+**The requirement.** For serial numbers the Baseline Requirements say one thing, in every certificate profile
+of TLS BR 7.1.2 (and S/MIME BR 7.1; the Code Signing BR 7.1 has the same text without the 2¹⁵⁹ bound):
+
+> `serialNumber`: MUST be a non-sequential number greater than zero (0) and less than 2¹⁵⁹ containing at least
+> 64 bits of output from a CSPRNG.
+
+TLS BR 1.6.1 defines a CSPRNG only as "a random number generator intended for use in a cryptographic system".
+The BR do not say how to show that a generator meets this, so the tool takes its method from NIST:
+
+| Part of the requirement | How the tool checks it | Basis |
+| --- | --- | --- |
+| greater than zero (0) and less than 2¹⁵⁹ | part 1: every value must be in 1 .. 2¹⁵⁹ − 1 (`--no-range-check` for values that are not serial numbers) | the BR text itself |
+| non-sequential | part 1 (varying bits, bias, correlation, collisions), SP 800-22 (a counter fails Frequency, Runs and others), the restart check; source code notes point at counters | SP 800-22 Rev. 1a, chapter 2 |
+| at least 64 bits | part 1 locates the bits that vary (an upper bound); SP 800-22 is run on the claimed 64-bit field and must pass | SP 800-22 Rev. 1a, 4.2.1 and 4.2.2 (proportion and uniformity of P-values) |
+| output from a CSPRNG | (a) the output must look random: SP 800-22; (b) it must be unpredictable: the additional checks recognise non-cryptographic generators and search for seeds a CSPRNG must not have (fixed, the clock, a hash code, a small number) | SP 800-22 Rev. 1a 1.1.2 (the seed must be unpredictable and must not be derivable from the values) and 1.1.4 (a PRNG takes its seed from an RNG); SP 800-90A Rev. 1 8.6.3 (entropy input of at least the security strength), 8.6.5 (approved randomness source), 8.6.7 (a timestamp may be a nonce, not the entropy); SP 800-90B 3.1.4 (restart tests: outputs after a restart must not be related) |
+
+SP 800-22 itself warns that "statistical testing cannot serve as a substitute for cryptanalysis" (abstract): a
+time-seeded SHA1PRNG passes all 15 tests. That is why the additional checks exist, and why a PASS remains a
+self-check, not a proof.
+
+The NIST publications are in `nist/`:
+
+| File | Publication | Used for |
+| --- | --- | --- |
+| `NIST.SP.800-22r1a.pdf` | SP 800-22 Rev. 1a, A Statistical Test Suite for Random and Pseudorandom Number Generators (2010) | part 2; 1.1.2, 1.1.4 |
+| `NIST.SP.800-90Ar1.pdf` | SP 800-90A Rev. 1, Deterministic Random Bit Generators (2015) | seeding rules (8.6) quoted in the report and the source code notes |
+| `NIST.SP.800-90B.pdf` | SP 800-90B, Entropy Sources (2018) | restart tests (3.1.4) behind the restart and seed-entropy checks |
+| `NIST.SP.800-90C.pdf` | SP 800-90C, RBG Constructions (2025) | background: how a DRBG is built on an entropy source |
+
+SP 800-90A Rev. 2 is at the pre-draft stage (call for comments, 2025-09-04); there is no text to apply yet.
 
 ## How it works
 
@@ -347,6 +423,7 @@ defects that SP 800-22 does not easily catch (table below); any such defect is a
 | Chi-square of each byte over 256 values | incomplete byte range (e.g. 0x00 never occurs) |
 | Collisions | far less randomness than expected, e.g. a hash of a small random number (MD5 of a 31-bit integer, as in [Bugzilla 2090881](https://bugzilla.mozilla.org/show_bug.cgi?id=2090881)); with 200,000 samples it catches up to about 35 bits |
 | Format | malformed or negative values |
+| Range | a value of 0, or of 2¹⁵⁹ or more (TLS BR 7.1.2); off with `--no-range-check` |
 
 ### Additional checks: predictable generators (not part of SP 800-22)
 
@@ -355,16 +432,19 @@ whatever SP 800-22 says.
 
 | Check | What it catches | How |
 | --- | --- | --- |
-| Restart | a fixed seed in **any** generator: `SHA1PRNG` with `setSeed(constant)` before first use, Bouncy Castle `DigestRandomGenerator` / SP 800-90A DRBG with a fixed seed, `FixedSecureRandom`, `new Random(42)` | the `.java` file is loaded twice from scratch (new class loader, static fields start over), as if the program were started twice; the first 1,000 values of both runs must differ |
+| Restart | a fixed seed in **any** generator: `SHA1PRNG` with `setSeed(constant)` before first use, Bouncy Castle `DigestRandomGenerator` / SP 800-90A DRBG with a fixed seed, `FixedSecureRandom`, `new Random(42)`; also a counter that starts at a fixed value, and the clock in seconds | the `.java` file is loaded twice from scratch (new class loader, static fields start over), as if the program were started twice; the first 1,000 values of both runs must differ |
 | Seed entropy | a seed from a small source in **any** generator, e.g. `setSeed(System.currentTimeMillis())` | 300 starts one after another, first value of each; starts in the same millisecond repeat a value, a good generator repeats only by chance |
 | `java.util.Random` | `nextBytes`, `nextInt`, `nextLong` | 48-bit state, and each 32-bit output reveals 32 bits of it; for each pair of consecutive 32-bit pieces the remaining 2^16 states are tried (chance match 1/65,536) |
 | `SplittableRandom` | `nextLong`, `nextBytes` | output = mix(seed), seed += gamma; the 64-bit mix is inverted and consecutive seeds must differ by one constant |
 | `ThreadLocalRandom` | `nextLong`, `nextInt`, `nextBytes` | as above; for 32-bit outputs (`nextInt`, `nextBytes`) the missing 32 bits of the seed are searched (2^32 candidates, a few seconds) |
+| Clock seed search | a seed or hash input read from the clock while the generator starts, in any form the tool can recompute: `setSeed(System.nanoTime())`, `setSeed(currentTimeMillis())`, the time as text (`yyyyMMddHHmmss[SSS]`, local time or UTC), or `SHA-256(nanoTime)`. BJCA and SECOM seeded SHA1PRNG with a value derived from the start-up time ([2096163](https://bugzilla.mozilla.org/show_bug.cgi?id=2096163), [2096366](https://bugzilla.mozilla.org/show_bug.cgi?id=2096366)) | the tool runs every start itself and reads `currentTimeMillis()` and `nanoTime()` before it and after its first value; every reading in that window (ms, s, µs, ns) is written as a number (8 bytes, either byte order), decimal text or date text, and fed to `SHA1PRNG` and to MD5/SHA-1/SHA-256; the output is compared with the first value of that start as in the SHA1PRNG seed search; the 8 starts with the narrowest windows are searched and FAIL needs 2 |
 | SHA1PRNG seed search | `SHA1PRNG` given a number as its whole seed before first use, e.g. EJBCA before 2016: `setSeed(Math.abs(time + this.hashCode()))` ([Bugzilla 2085752](https://bugzilla.mozilla.org/show_bug.cgi?id=2085752)); the hash code keeps starts from repeating, so the seed-entropy check misses it | every seed in [start time − 60 s, end time + 2^31) and below 2^24 is tried; its first output (as is, top bit cleared, `abs()` of a signed number, or after a prefix) is compared with the first value of each of the 300 starts; FAIL when 2 starts are explained |
 | MD5 search | MD5 of the decimal text of a number below 2^31, e.g. SHECA's counter ([Bugzilla 2085752](https://bugzilla.mozilla.org/show_bug.cgi?id=2085752)) or a 31-bit random number ([2090881](https://bugzilla.mozilla.org/show_bug.cgi?id=2090881)) | all 2^31 digests are compared with the low 64 bits of the consecutive values (digest bytes 8..15, or 0..7 for a digest cut to 8 bytes); FAIL when 2 values are explained, and the report says whether the numbers are a counter |
+| SHA-1 / SHA-256 search | the same with SHA-1 or SHA-256, e.g. the first 16 bytes of `SHA-256(counter)`: the output looks random and never repeats, so no other check sees it | when MD5 explains nothing, the same 2^31 numbers are hashed with SHA-1 and SHA-256; the last 8 bytes of the whole digest and of the digest cut to 8, 16, 20, 24 or 32 bytes are compared; FAIL as in the MD5 search |
 
-The two searches are exhaustive and use every processor (on 8 cores / 16 threads about 1.5 minutes in all); they run
-only when nothing else has found the generator, and `--no-seed-search` turns them off.
+The searches use every processor; they run only when nothing else has found the generator (so a correct
+generator always runs all of them). The clock seed search takes a few seconds, the others about 3.5 minutes
+together with 16 threads; `--no-seed-search` turns them all off.
 
 The 1,000 consecutive values are cut into 32/64-bit pieces in the order each generator produces them,
 starting at every byte offset, so the random part need not be aligned (e.g. a prefix byte before it).
@@ -373,8 +453,22 @@ A layout counts as predictable when at least half of its pairs are predicted.
 Not covered:
 - `Math.random()` and `SplittableRandom.nextInt`
 - the JDK 17 `RandomGenerator` algorithms (`L64X128MixRandom`, `Xoshiro256PlusPlus`, ...)
-- a seed that is guessable but differs on every start and is not a `SHA1PRNG` seed in the searched range, e.g. `System.nanoTime()`, or a clock-seeded DRBG of another kind
-- a DRBG seeded once with good entropy but repeated by a VM snapshot, or never reseeded (Bugzilla 2085752 on `BCSP800Hybrid`): not visible from the output
+- a seed that is guessable but differs on every start and is neither a `SHA1PRNG` seed in the searched ranges nor a clock reading in one of the forms above, e.g. the clock mixed with a process id, or a clock-seeded DRBG of another kind (Bouncy Castle, the JDK `DRBG` given a seed)
+- a seed read long before the generator is created and different on every start (e.g. a timestamp kept in a file); a seed read once per process (e.g. the JVM start time) is caught by the restart check
+- a DRBG seeded once with good entropy but repeated by a VM snapshot, or never reseeded (Bugzilla 2085752 on `BCSP800Hybrid`, [2097438](https://bugzilla.mozilla.org/show_bug.cgi?id=2097438)): not visible from the output; the source code notes point at such code
+- a hash of a number of 2^31 or more, of a number in binary rather than decimal text, or of text with a prefix or suffix; hash functions other than MD5, SHA-1 and SHA-256
+- a counter or clock that fills only part of the field still counts as "varying bits" in part 1 (the report calls the count an upper bound) and is left to SP 800-22;
+  an 8-byte value whose last byte is a counter fails SP 800-22 in our runs (`test_counter_byte.java`), but not every arrangement is guaranteed to be caught
+
+### Source code notes
+
+After the checks the report lists constructs in the `.java` file that caused CA incidents or that no output
+test can see, with the line numbers, the Bugzilla incidents and the SP 800-90A sections: `setSeed()` with the
+clock, a hash code or a process id; any `setSeed()`; `java.util.Random` and other non-cryptographic generators;
+a DRBG built in the application (`BCSP800Hybrid`, `SP800SecureRandomBuilder`, ...); hashes; the clock in a value;
+`abs()` and signed `new BigInteger(bytes)`; counters; modulo; byte arrays shorter than 8. They are hints for the
+reviewer: they do not change the result, and a correct generator that uses one of these constructs (e.g. a date
+prefix before 64 random bits) is judged by the checks alone.
 
 ### Part 2: SP 800-22 Rev. 1a
 
@@ -400,7 +494,8 @@ million bits of e) to 6 decimal places.
 
 The folder `test_case` holds one method-only `.java` file per case; run one with
 `check.bat test_case\<file>` (N = 64).
-Only `test_secure_random.java` is correct; the tool reports every other one as FAIL.
+`test_secure_random.java` and `test_ok_*.java` are correct and PASS (they show the tool does not raise false
+alarms); the tool reports every other one as FAIL.
 
 | File | How the value is made | Problem | Caught by |
 | --- | --- | --- | --- |
@@ -417,6 +512,12 @@ Only `test_secure_random.java` is correct; the tool reports every other one as F
 | `test_splittable_random.java` | `SplittableRandom.nextBytes`, 8 bytes | predictable | additional check: `SplittableRandom` |
 | `test_splittable_random_nextlong.java` | `SplittableRandom.nextLong()` | predictable | additional check: `SplittableRandom` |
 | `test_sha1prng_fixed_seed.java` | `SHA1PRNG` with `setSeed(12345L)` before first use | same values after every restart | additional check: restart |
+| `test_counter_byte.java` | `SecureRandom`, 8 bytes, the last byte replaced by a counter | only 56 bits, though every bit varies and looks balanced | SP 800-22 (BlockFrequency, FFT) |
+| `test_sha256_counter.java` | SHA-256 of the decimal text of a counter, first 16 bytes | follows from the counter, looks random | additional check: SHA-1 / SHA-256 search |
+| `test_ok_ejbca_159bit.java` | `new BigInteger(159, SecureRandom)`, 20 octets | none (correct) | PASS |
+| `test_ok_drbg.java` | the JDK's SP 800-90A DRBG (`SecureRandom.getInstance("DRBG")`), 8 bytes | none (correct) | PASS |
+| `test_ok_date_prefix_64bit.java` | `0x40` + date (YYYYMMDD) + 8 bytes of `SecureRandom` | none (a structured prefix is fine when 64 full random bits follow) | PASS |
+| `test_ok_uuid.java` | version 4 UUID (122 random bits, 6 fixed bits) | none (correct) | PASS |
 
 Cases taken from Bugzilla incidents about certificate serial numbers:
 
@@ -424,19 +525,44 @@ Cases taken from Bugzilla incidents about certificate serial numbers:
 | --- | --- | --- | --- |
 | `test_md5_31bit.java` | [2090881](https://bugzilla.mozilla.org/show_bug.cgi?id=2090881) SHECA | MD5 of a 31-bit random integer, first byte modified | part 1 (collisions) and additional check: MD5 search |
 | `test_md5_counter.java` | [2085752](https://bugzilla.mozilla.org/show_bug.cgi?id=2085752) SHECA | MD5 of the decimal text of a counter, first byte modified | additional check: MD5 search |
-| `test_sha1prng_time_seed.java` | [2096163](https://bugzilla.mozilla.org/show_bug.cgi?id=2096163) BJCA | `SHA1PRNG` seeded with seed material of little entropy (here the clock) | additional check: seed entropy |
-| `test_sha1prng_time_hash_seed.java` | [2085752](https://bugzilla.mozilla.org/show_bug.cgi?id=2085752) BJCA, GDCA, SECOM, SSL.com, TunTrust and others | EJBCA before 2016: `SHA1PRNG` with `setSeed(Math.abs(time + this.hashCode()))`, 16 octets, `abs()` layout | additional check: SHA1PRNG seed search |
+| `test_sha1prng_time_seed.java` | [2096163](https://bugzilla.mozilla.org/show_bug.cgi?id=2096163) BJCA | `SHA1PRNG` seeded with seed material of little entropy (here the clock) | additional check: seed entropy (starts in the same millisecond repeat a value); the clock seed search when the starts are slower and do not repeat |
+| `test_sha1prng_time_hash_seed.java` | [2085752](https://bugzilla.mozilla.org/show_bug.cgi?id=2085752) BJCA, GDCA, SECOM, SSL.com, TunTrust and others; [2096692](https://bugzilla.mozilla.org/show_bug.cgi?id=2096692) SSL.com, [2097438](https://bugzilla.mozilla.org/show_bug.cgi?id=2097438) TunTrust | EJBCA before 2016: `SHA1PRNG` with `setSeed(Math.abs(time + this.hashCode()))`, 16 octets, `abs()` layout | additional check: SHA1PRNG seed search |
 | `test_java_random_biginteger.java` | [2085769](https://bugzilla.mozilla.org/show_bug.cgi?id=2085769) Certigna | one `java.util.Random`: first byte `1 + nextInt(127)`, then `new BigInteger(152, random)` | additional check: `java.util.Random` (from byte 1) |
 | `test_snowflake_random.java` | [2090925](https://bugzilla.mozilla.org/show_bug.cgi?id=2090925) CFCA | fixed prefix + Snowflake ID (time, worker, sequence) + 52 bits of `SecureRandom` | part 1 (biased and correlated bits) and SP 800-22 |
 | `test_secure_random_abs.java` | [2087918](https://bugzilla.mozilla.org/show_bug.cgi?id=2087918) TWCA | 64-bit `SecureRandom` value treated as a signed integer and passed through `abs()`: bit 63 always 0, 63 bits | SP 800-22 |
 | `test_date_counter_24bit.java` | [2087236](https://bugzilla.mozilla.org/show_bug.cgi?id=2087236) TWCA | `0x40` + date (YYYYMMDD) + zero bytes + 16-bit counter + 24 bits of `SecureRandom` | part 1 (only 40 varying bits, biased and correlated bits) and SP 800-22 |
 | `test_sequential_40bit.java` | [2087990](https://bugzilla.mozilla.org/show_bug.cgi?id=2087990) SECOM | 32-bit sequential number + 40 bits of `SecureRandom` | part 1 (only 56 random bits, biased bits) and SP 800-22 |
+| `test_sha1prng_time_hash_seed_8octets.java` | [2085752](https://bugzilla.mozilla.org/show_bug.cgi?id=2085752) EJBCA before 2016 | the EJBCA seed above, 8 octets taken as is (unsigned) | additional check: SHA1PRNG seed search |
+| `test_counter_27bit.java` | [2085752](https://bugzilla.mozilla.org/show_bug.cgi?id=2085752) I.CA; D-Trust's 20-bit serials ([2097595](https://bugzilla.mozilla.org/show_bug.cgi?id=2097595)) are the same kind | a counter starting at 100,000,000 (27 bits) | part 1 and additional check: restart |
+| `test_increment_128bit.java` | [2085752](https://bugzilla.mozilla.org/show_bug.cgi?id=2085752) Certum | one random 128-bit value, plus one for every certificate | part 1 (only the low bits vary) and SP 800-22 |
+| `test_sha1prng_time_hash_seed_top.java` | [2085752](https://bugzilla.mozilla.org/show_bug.cgi?id=2085752) comment 4, [2096163](https://bugzilla.mozilla.org/show_bug.cgi?id=2096163) BJCA, [2087677](https://bugzilla.mozilla.org/show_bug.cgi?id=2087677) GDCA, [2096366](https://bugzilla.mozilla.org/show_bug.cgi?id=2096366) SECOM | the EJBCA clock + hash code seed with EJBCA's serial code since 2019, `new BigInteger(127, random)` (top bit cleared) | additional check: SHA1PRNG seed search |
+| `test_sha1prng_nanotime_seed.java` | [2096163](https://bugzilla.mozilla.org/show_bug.cgi?id=2096163) BJCA, [2096366](https://bugzilla.mozilla.org/show_bug.cgi?id=2096366) SECOM (a seed derived from the start-up time; the reports do not say how) | `SHA1PRNG` with `setSeed(System.nanoTime())` | additional check: clock seed search |
+| `test_sha1prng_time_text_seed.java` | as above | `SHA1PRNG` seeded with the start time as text, `yyyyMMddHHmmssSSS` | additional check: seed entropy (the text has millisecond resolution, so starts in the same millisecond repeat); the clock seed search when they do not |
+| `test_sha1prng_jvm_start_seed.java` | as above | `SHA1PRNG` seeded with the start time of the Java process | additional check: restart |
+| `test_sha256_nanotime.java` | [2090881](https://bugzilla.mozilla.org/show_bug.cgi?id=2090881) SHECA (a hash adds no entropy) | first 16 bytes of `SHA-256` of `System.nanoTime()` as text | additional check: clock seed search |
+
+The same incidents by Bugzilla number (causes as stated in each report; what a report does not disclose is said so):
+
+| Incident | CA | Cause | Cases | Caught by |
+| --- | --- | --- | --- | --- |
+| [2085752](https://bugzilla.mozilla.org/show_bug.cgi?id=2085752) | many (the researcher's overview) | EJBCA before 2016: `SHA1PRNG` seeded with clock + hash code (the `abs()` layout and the layout since 2019); SHECA: MD5 of a counter; short counters at I.CA, D-TRUST, LAWtrust, Halcom; Certum: incremented per certificate; SECOM: fixed prefix; CFCA: clock fields; TWCA: date and counter | `test_sha1prng_time_hash_seed`, `_8octets`, `_top`, `test_md5_counter`, `test_counter_27bit`, `test_increment_128bit` | SHA1PRNG seed search, MD5 search, part 1, restart, SP 800-22 |
+| [2096163](https://bugzilla.mozilla.org/show_bug.cgi?id=2096163) | BJCA | `SHA1PRNG` explicitly seeded with seed material of insufficient entropy; all 16 bytes of the serial from it; the seed source is not disclosed | `test_sha1prng_time_seed`, `test_sha1prng_time_hash_seed_top`, `test_sha1prng_nanotime_seed`, `test_sha1prng_time_text_seed`, `test_sha1prng_jvm_start_seed` | seed entropy, SHA1PRNG seed search, clock seed search, restart |
+| [2096366](https://bugzilla.mozilla.org/show_bug.cgi?id=2096366) | SECOM | `SHA1PRNG` seeded with a value derived from the CA system start-up time; 16-byte serials; the formula is not disclosed | as above | as above |
+| [2087677](https://bugzilla.mozilla.org/show_bug.cgi?id=2087677) | GDCA | customised EJBCA Community Edition, `SHA1PRNG` with a timestamp among the seed inputs, 16 octets since 2017; the formula is not disclosed | `test_sha1prng_time_hash_seed_top` | SHA1PRNG seed search |
+| [2096692](https://bugzilla.mozilla.org/show_bug.cgi?id=2096692) | SSL.com | EJBCA before 6.6.0: seeded once per start with the time in ms plus a 31-bit hash code, at most about 31 bits of entropy | `test_sha1prng_time_hash_seed` | SHA1PRNG seed search |
+| [2097438](https://bugzilla.mozilla.org/show_bug.cgi?id=2097438) | TunTrust | application-level `SHA1PRNG` without assurance of its initial entropy (20 octets, `abs()` layout per 2085752); now `BCSP800Hybrid` | `test_sha1prng_time_hash_seed` | SHA1PRNG seed search; a `BCSP800Hybrid` seeded once is not visible in the output and is pointed at by the source code notes |
+| [2090881](https://bugzilla.mozilla.org/show_bug.cgi?id=2090881) | SHECA | .NET `System.Random` 31-bit integer, MD5 of its decimal text, first byte set to `(b & 0x7F) \| 0x40` | `test_md5_31bit` | part 1 (collisions) and MD5 search |
+| [2097595](https://bugzilla.mozilla.org/show_bug.cgi?id=2097595) | D-Trust | CA certificates of 2016 with 3-octet (20-bit) serials on a counter; root cause still under investigation | `test_counter_27bit` (same kind) | part 1 and restart |
+| [2087236](https://bugzilla.mozilla.org/show_bug.cgi?id=2087236) | TWCA | CA certificates: `0x40` + date + zero bytes + 16-bit counter + 24 random bits; subscribers: a 64-bit value taken as signed and passed through `abs()`, 63 bits (consolidated from [2087918](https://bugzilla.mozilla.org/show_bug.cgi?id=2087918)) | `test_date_counter_24bit`, `test_secure_random_abs` | part 1 and SP 800-22; SP 800-22 |
+| [2087990](https://bugzilla.mozilla.org/show_bug.cgi?id=2087990) | SECOM | 32-bit sequential number + 40 bits of CSPRNG output | `test_sequential_40bit` | part 1 and SP 800-22 |
+| [2085769](https://bugzilla.mozilla.org/show_bug.cgi?id=2085769) | Certigna | `java.util.Random` | `test_java_random_biginteger` | additional check: `java.util.Random` |
+| [2090925](https://bugzilla.mozilla.org/show_bug.cgi?id=2090925) | CFCA | clock fields and BCD digits, fewer than 64 random bits | `test_snowflake_random` | part 1 and SP 800-22 |
 
 [2093236](https://bugzilla.mozilla.org/show_bug.cgi?id=2093236) (BJCA, OCSP responder rejects 32-byte nonces) is about OCSP request
 handling, not about generating random values, so it has no case here.
 
 The predictable generators (`java.util.Random`, `ThreadLocalRandom`, `SplittableRandom`, fixed or
-clock-based seed) and the MD5 case pass SP 800-22: statistical tests alone cannot see these problems.
+clock-based seed) and the MD5 and SHA-256 cases pass SP 800-22: statistical tests alone cannot see these problems.
 
 `demo` runs the structural analysis and the additional checks on deliberately broken 64-bit
 generators:
@@ -448,6 +574,9 @@ generators:
 
 ## Limitations
 
+- **It tests source code, not issued certificates.** The tool calls `genRandom()` for new values; it cannot
+  read certificates or a list of serial numbers and judge them afterwards (the `file` command runs SP 800-22
+  only and cannot see a weak seed).
 - **JDK 17 or later only.** See [Requirements](#requirements) for how the JDK is chosen
   (`JAVA_HOME`, or `JDK_PATH` in `check.bat`).
 - **Java only.** `check` runs a Java `String genRandom()` method. Code in another language (C#,
@@ -466,9 +595,9 @@ generators:
 - The additional checks catch only the generators and seeding mistakes listed under
   [Additional checks](#additional-checks-predictable-generators-not-part-of-sp-800-22); any other predictable generator can still PASS
   (see [Security notice](#security-notice)).
-- The seed-entropy check needs starts that are fast and repeatable within one process; a generator
-  that is slow to initialise (e.g. one that logs in to an HSM) or seeded from `System.nanoTime()`
-  is not caught.
+- The seed-entropy and clock seed checks need starts that are fast and repeatable within one process; a
+  generator that is slow to initialise (e.g. one that logs in to an HSM, more than 8 ms per start) is not
+  searched for a clock seed.
 - SP 800-22 is a statistical test suite; entropy assessment (SP 800-90B) is out of scope.
 
 ## Bugs?
@@ -515,5 +644,4 @@ any purpose, as long as the copyright notice and the license text are kept in al
 provided "as is", without warranty of any kind, and TAIWAN-CA Inc. accepts no liability (see
 [Disclaimer](#disclaimer)).
 
-`nistspecialpublication800-22r1a.pdf` is a NIST publication included for reference; it is not covered
-by this license.
+The files in `nist/` are NIST publications included for reference; they are not covered by this license.

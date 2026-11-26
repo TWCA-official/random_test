@@ -24,6 +24,8 @@ import java.util.stream.LongStream;
  * MD5 of a decimal number: SHECA made CA certificate serials as MD5 of the decimal text of a counter, and
  *   (Bugzilla 2090881) of a 31-bit random number. Every number below 2^31 is hashed and the digest compared
  *   with the low 64 bits of consecutive values (digest bytes 8..15, or bytes 0..7 for a truncated digest).
+ *   SHA-1 and SHA-256 of the same numbers are searched the same way (whole digest or cut to 8..32 bytes):
+ *   a counter hashed with another algorithm passes every other check.
  *
  * Both searches run on all processors with the JDK's SHA-1 and MD5 (which use the CPU's SHA instructions
  * where present); SelfTest checks the SHA1PRNG model against SecureRandom and the decimal counter.
@@ -370,18 +372,100 @@ final class SeedSearch {
                 nd = increment(digits, nd);
             }
         });
-        int n = (int) Math.min(found.get(), nums.length());
-        long[] hi = new long[n], lo = new long[n];
-        LongSet hits = new LongSet(n * 2 + 1);
+        return explain(vals, nums, (int) Math.min(found.get(), nums.length()), "MD5");
+    }
+
+    /** Hash algorithms searched after MD5, over the same decimal numbers below 2^31. */
+    static final String[] OTHER_HASHES = {"SHA-1", "SHA-256"};
+
+    /**
+     * Ends of the 8-byte windows of a digest of dlen bytes that may be the low 64 bits of a value:
+     * the digest cut to 8, 16, 20, 24 or 32 bytes, and the whole digest.
+     */
+    private static int[] windowEnds(int dlen) {
+        return java.util.stream.IntStream.concat(
+                java.util.stream.IntStream.of(8, 16, 20, 24, 32).filter(t -> t < dlen),
+                java.util.stream.IntStream.of(dlen)).toArray();
+    }
+
+    private static MessageDigest digest(String alg) {
+        try {
+            return MessageDigest.getInstance(alg);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** The hash of the decimal text of n (n >= 0) with the given algorithm. */
+    static byte[] hashOfDecimal(String alg, long n) {
+        return digest(alg).digest(Long.toString(n).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+    }
+
+    /**
+     * SHA-1, SHA-256 (any MessageDigest algorithm) of the decimal text of a number below 2^31, as md5Decimal
+     * does for MD5: the low 64 bits of consecutive values are compared with the digest, whole or cut to
+     * 8/16/20/24/32 bytes. Uses the JDK's MessageDigest (CPU SHA instructions where present).
+     */
+    static Hit hashDecimal(List<byte[]> vals, String alg) {
+        if (vals.size() < 2 || vals.get(0).length < 8) {
+            return null;
+        }
+        int len = vals.get(0).length;
+        LongSet low = new LongSet(vals.size());
+        for (byte[] b : vals) {
+            low.add(int64(b, len - 8));
+        }
+        int dlen = digest(alg).getDigestLength();
+        int[] ends = windowEnds(dlen);
+        AtomicLongArray nums = new AtomicLongArray(vals.size() * 2 + 1);
+        AtomicLong found = new AtomicLong();
+        LongStream.of(chunks(0, MD5_RANGE)).parallel().forEach(start -> {
+            long end = Math.min(start + CHUNK, MD5_RANGE);
+            MessageDigest md = digest(alg);
+            byte[] digits = new byte[20];
+            byte[] d = new byte[dlen];
+            int nd = setDigits(digits, start);
+            for (long n = start; n < end; n++) {
+                md.update(digits, 0, nd);
+                try {
+                    md.digest(d, 0, dlen);
+                } catch (DigestException e) {
+                    throw new IllegalStateException(e);
+                }
+                for (int t : ends) {
+                    if (low.contains(int64(d, t - 8))) {
+                        int i = (int) found.getAndIncrement();
+                        if (i < nums.length()) {
+                            nums.set(i, n);
+                        }
+                        break;
+                    }
+                }
+                nd = increment(digits, nd);
+            }
+        });
+        return explain(vals, nums, (int) Math.min(found.get(), nums.length()), alg);
+    }
+
+    /**
+     * Counts the values whose low 64 bits come from the hash of one of the n numbers found, and describes
+     * the numbers (a counter or scattered) and where the digest was cut.
+     */
+    private static Hit explain(List<byte[]> vals, AtomicLongArray nums, int n, String alg) {
+        int len = vals.get(0).length;
+        int dlen = digest(alg).getDigestLength();
+        int[] ends = windowEnds(dlen);
+        long[][] win = new long[n][ends.length];
+        LongSet hits = new LongSet(n * ends.length + 1);
         for (int i = 0; i < n; i++) {
-            byte[] d = md5Decimal(nums.get(i));
-            hi[i] = int64(d, 0);
-            lo[i] = int64(d, 8);
-            hits.add(lo[i]);
-            hits.add(hi[i]);
+            byte[] d = hashOfDecimal(alg, nums.get(i));
+            for (int e = 0; e < ends.length; e++) {
+                win[i][e] = int64(d, ends[e] - 8);
+                hits.add(win[i][e]);
+            }
         }
         long example = -1;
-        boolean truncated = false;
+        int cut = dlen;
         long minN = Long.MAX_VALUE, maxN = -1;
         int matched = 0;
         for (byte[] b : vals) {
@@ -389,24 +473,26 @@ final class SeedSearch {
             if (hits.contains(k)) {
                 matched++;
                 for (int i = 0; i < n; i++) {
-                    if (lo[i] == k || hi[i] == k) {
-                        truncated |= hi[i] == k && lo[i] != k;
-                        if (example < 0) {
-                            example = nums.get(i);
+                    for (int e = 0; e < ends.length; e++) {
+                        if (win[i][e] == k) {
+                            cut = Math.min(cut, ends[e]);
+                            if (example < 0) {
+                                example = nums.get(i);
+                            }
+                            minN = Math.min(minN, nums.get(i));
+                            maxN = Math.max(maxN, nums.get(i));
                         }
-                        minN = Math.min(minN, nums.get(i));
-                        maxN = Math.max(maxN, nums.get(i));
                     }
                 }
             }
         }
-        String layout = "";
+        String layout = alg;
         if (matched > 0) {
             boolean counter = maxN - minN + 1 <= 2L * matched + 16;
-            layout = (counter ? I18n.t("consecutive numbers (a counter) ", "連續的數字（計數器）")
+            layout += ", " + (counter ? I18n.t("consecutive numbers (a counter) ", "連續的數字（計數器）")
                     : I18n.t("scattered numbers ", "分散的數字"))
                     + minN + ".." + maxN
-                    + (truncated ? I18n.t(", digest truncated to 8 bytes", "，摘要截成 8 bytes") : "");
+                    + (cut < dlen ? I18n.t(", digest truncated to " + cut + " bytes", "，摘要截成 " + cut + " bytes") : "");
         }
         return new Hit(vals.size(), matched, example, layout);
     }

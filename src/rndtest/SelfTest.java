@@ -83,6 +83,21 @@ public final class SelfTest {
             }
             out.printf(Locale.ROOT, "  %-44s %10d  expected %10d  %s%n", "SHA1PRNG first output vs SecureRandom",
                     seeds.length - bad, seeds.length, bad == 0 ? "ok" : "MISMATCH");
+            String[] texts = {"1700000000000", "20261126083015123", "\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008"};
+            int badBytes = 0;
+            for (String t : texts) {
+                byte[] seed = t.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+                java.security.SecureRandom s = java.security.SecureRandom.getInstance("SHA1PRNG");
+                s.setSeed(seed);
+                byte[] b = new byte[20];
+                s.nextBytes(b);
+                if (!java.util.Arrays.equals(b, ClockSeedSearch.sha1prngFirst(seed))) {
+                    badBytes++;
+                }
+            }
+            out.printf(Locale.ROOT, "  %-44s %10d  expected %10d  %s%n", "SHA1PRNG setSeed(byte[]) vs SecureRandom",
+                    texts.length - badBytes, texts.length, badBytes == 0 ? "ok" : "MISMATCH");
+            bad += badBytes;
             long[] nums = {0, 9, 10, 99, 4_150_381, 1_780_570_662L, 4_294_967_295L};
             int badMd5 = 0;
             for (long n : nums) {

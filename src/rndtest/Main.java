@@ -20,7 +20,7 @@ public final class Main {
     private Main() {}
 
     /** Version of the tool; shown in every report. */
-    public static final String VERSION = "1.2.0";
+    public static final String VERSION = "1.3.0";
 
     public static void main(String[] args) throws Exception {
         if (args.length == 0) {
@@ -45,6 +45,7 @@ public final class Main {
         String lang = opt.getOrDefault("lang", "en").toLowerCase(Locale.ROOT).replace('_', '-');
         I18n.zh = lang.equals("zh") || lang.equals("zh-tw");
         PredictabilityCheck.seedSearch = !opt.containsKey("no-seed-search");
+        Analyzer.serialRange = !opt.containsKey("no-range-check");
         // before the first parallel stream: the common pool reads these when it is created
         if (opt.containsKey("threads")) {
             int threads = 0;
@@ -113,8 +114,10 @@ public final class Main {
                               --bits <n>                bits per sequence (default 1048576)
                               --required-bits <n>       same as N, for use with --generator (default 64)
                               --skip-nist               structural phase only
-                              --no-seed-search          skip the SHA1PRNG seed and MD5 number searches
-                                                        (exhaustive, about 1.5 minutes on 8 cores)
+                              --no-seed-search          skip the clock, SHA1PRNG seed and MD5/SHA-1/SHA-256
+                                                        number searches (a few minutes on 8 cores)
+                              --no-range-check          the values are not certificate serial numbers: do
+                                                        not require 0 < value < 2^159 (TLS BR 7.1.2)
                               --threads <n>             use at most n threads (default: every processor;
                                                         the tool always runs at the lowest priority)
                               --rounds <n>              maximum number of samples for a test that misses (default 3)
@@ -228,6 +231,16 @@ public final class Main {
         out.println(I18n.t("  Value format : ", "  回傳格式 : ") + fmt.label() + (opt.containsKey("format") ? I18n.t(" (--format)", "（--format 指定）") : I18n.t(" (detected)", "（自動判斷）")));
         out.println(I18n.t("  Test time    : ", "  檢測時間 : ") + java.time.LocalDateTime.now().withNano(0));
         out.println(I18n.t("  Requirement  : at least ", "  檢測要求 : 每個值至少 ") + required + I18n.t(" random bits per value", " bits 亂度"));
+        out.println(I18n.t("  Basis        : TLS BR 7.1.2 serialNumber: \"MUST be a non-sequential number greater than zero (0)",
+                "  檢測依據 : TLS BR 7.1.2 serialNumber：「MUST be a non-sequential number greater than zero (0)"));
+        out.println(I18n.t("                 and less than 2^159 containing at least 64 bits of output from a CSPRNG\""
+                        + (Analyzer.serialRange ? "" : " (range not checked: --no-range-check)"),
+                "             and less than 2^159 containing at least 64 bits of output from a CSPRNG」"
+                        + (Analyzer.serialRange ? "" : "（未檢查值域：--no-range-check）")));
+        out.println(I18n.t("  Method       : NIST SP 800-22 Rev. 1a (statistical tests; 1.1.2: the seed must not be derivable",
+                "  檢測方法 : NIST SP 800-22 Rev. 1a（統計檢定；1.1.2：種子不可由輸出推得）、"));
+        out.println(I18n.t("                 from the output), SP 800-90A Rev. 1 8.6 (seeding a DRBG), SP 800-90B 3.1.4 (restarts)",
+                "             SP 800-90A Rev. 1 8.6（DRBG 取種子）、SP 800-90B 3.1.4（重新啟動測試）"));
         out.println("=".repeat(88));
         out.println();
         out.println(I18n.t("Part 1: structural analysis", "第 1 部分：結構分析"));
@@ -238,7 +251,9 @@ public final class Main {
         out.println();
         Analyzer.Report rep = Analyzer.analyze(gen, fmt, samples, required, out);
 
-        out.printf(Locale.ROOT, I18n.t("  Effective random bits observed: %d (required: %d)%n", "  觀察到的有效亂數 bit 數：%d（要求：%d）%n"), rep.effectiveBits, required);
+        out.printf(Locale.ROOT, I18n.t("  Varying bits observed: %d (required: %d)%n", "  觀察到會變動的 bit 數：%d（要求：%d）%n"), rep.effectiveBits, required);
+        out.println(I18n.t("  This is an upper bound: counter and clock bits vary too. SP 800-22 in part 2 decides how many are random.",
+                "  這是上限：計數器、時間欄位的 bit 也會變動；實際有多少是亂數由第 2 部分的 SP 800-22 判定。"));
         BigInteger fixedInField = rep.claimedField.andNot(rep.varyingMask);
         if (rep.shortfall) {
             out.printf(Locale.ROOT, I18n.t("  Fewer than required. Part 2 tests the claimed %d-bit random field (bits %s)%s%n", "  少於要求。第 2 部分將檢定宣稱的 %d-bit 亂數欄位（bit %s）%s%n"),
@@ -314,8 +329,16 @@ public final class Main {
             PredictabilityCheck.print(predict, out);
         }
         boolean predictable = predict != null && predict.detected();
+        if (name.endsWith(".java")) {
+            try {
+                SourceNotes.print(SourceNotes.scan(Path.of(name)), out);
+            } catch (java.io.IOException e) {
+                out.println(I18n.t("Source code notes skipped: ", "原始碼提示略過：") + e.getMessage());
+                out.println();
+            }
+        }
 
-        boolean pass = !predictable && rep.structuralPass && (nistPass == null ? !rep.shortfall : nistPass);
+        boolean pass =!predictable && rep.structuralPass && (nistPass == null ? !rep.shortfall : nistPass);
         out.println("=".repeat(88));
         if (predictable) {
             out.println(I18n.t("CONCLUSION: FAIL. The output is predictable (additional check): ",
@@ -337,8 +360,13 @@ public final class Main {
                     rep.claimedField.bitCount(), Analyzer.bitRanges(rep.claimedField));
             out.printf(Locale.ROOT, I18n.t("            Failed tests: %s%n", "        未通過的檢定：%s%n"), summarize(pending));
             if (rep.shortfall) {
-                out.printf(Locale.ROOT, I18n.t("            See part 1 for the cause: only %d of these bits are random%s.%n", "        原因見第 1 部分：其中只有 %d 個 bit 是亂數%s。%n"), rep.effectiveBits,
+                out.printf(Locale.ROOT, I18n.t("            See part 1 for the cause: only %d of these bits vary%s.%n", "        原因見第 1 部分：其中只有 %d 個 bit 會變動%s。%n"), rep.effectiveBits,
                         fixedInField.signum() != 0 ? I18n.t(" (bits ", "（bit ") + Analyzer.bitRanges(fixedInField) + I18n.t(" never change)", " 固定不變）") : "");
+            } else {
+                out.println(I18n.t("            Every bit of the field varies, yet SP 800-22 rejects the field: some of these bits are not",
+                        "        欄位中的 bit 都會變動，但未通過 SP 800-22：其中有些 bit 不是亂數，"));
+                out.println(I18n.t("            random output, e.g. a counter, a clock or a value derived from other bits.",
+                        "        例如計數器、時間，或由其他 bit 算出來的值。"));
             }
             for (String f : rep.failures) {
                 out.println(I18n.t("            Part 1 also found: ", "        第 1 部分另發現：") + f);
@@ -354,11 +382,16 @@ public final class Main {
         out.println(I18n.t("            that it is unpredictable. A PASS is not proof that the generator is cryptographically secure;",
                 "        「通過」不代表亂數產生器在密碼學上安全；附加檢查只抓得到 java.util.Random、ThreadLocalRandom、"));
         out.println(I18n.t("            the additional checks only catch java.util.Random, ThreadLocalRandom, SplittableRandom, fixed and clock-based",
-                "        SplittableRandom、種子固定與種子取自時間、以小範圍數字當種子的 SHA1PRNG、對 2^31 以下數字取 MD5，"));
-        out.println(I18n.t("            seeds, SHA1PRNG seeded with a small number and MD5 of a number below 2^31. Other predictable generators",
-                "        其他可被預測的產生器仍可能通過。亂數源請使用 SecureRandom 或 HSM。"));
+                "        SplittableRandom、種子固定與種子取自時間、以小範圍數字當種子的 SHA1PRNG、對 2^31 以下數字取 MD5／SHA-1／SHA-256，"));
+        out.println(I18n.t("            seeds, SHA1PRNG seeded with a small number and MD5/SHA-1/SHA-256 of a number below 2^31, and a seed or",
+                "        以及啟動時讀取時鐘當種子或雜湊輸入。其他可被預測的產生器、只在啟動時取一次種子的 DRBG、"));
+        out.println(I18n.t("            hash input read from the clock at start-up. Other predictable generators, a DRBG seeded once",
+                "        虛擬機快照還原後狀態重複等問題仍可能通過（見上方原始碼提示）。亂數源請使用 SecureRandom 或 HSM"));
+        out.println(I18n.t("            and never reseeded, or a state repeated by a restored virtual machine snapshot can still pass",
+                "        （SP 800-90A Rev. 1 8.6.3、8.6.5：種子須來自核可的亂數源，熵至少等於安全強度）。"));
         if (!I18n.zh) {
-            out.println("            can still pass.");
+            out.println("            (see the source code notes above). Use SecureRandom or an HSM (SP 800-90A Rev. 1 8.6.3, 8.6.5:");
+            out.println("            the seed must come from an approved randomness source with at least the security strength).");
         }
         out.println("=".repeat(88));
         return pass ? 0 : 1;
