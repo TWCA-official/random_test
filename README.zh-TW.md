@@ -26,7 +26,7 @@ SP 800-90A Rev. 1 與 SP 800-90B（見[檢測依據與方法論](#檢測依據�
 ### 步驟 1. 準備 JDK 17 以上，下載工具
 
 ```shell
-git clone <repository URL>
+git clone https://github.com/TWCA-official/random_test.git
 cd random_test
 ```
 
@@ -101,7 +101,7 @@ java -cp out rndtest.Main check MySerial.java --lang zh
 2. 下載專案：
 
     ```shell
-    git clone <repository URL>
+    git clone https://github.com/TWCA-official/random_test.git
     cd random_test
     ```
 
@@ -527,12 +527,14 @@ SHA1PRNG 能通過全部 15 項檢定。這就是附加檢查存在的原因，�
 
 NIST 文件放在 `nist/`：
 
-| 檔案 | 文件 | 用途 |
-| --- | --- | --- |
-| `NIST.SP.800-22r1a.pdf` | SP 800-22 Rev. 1a，A Statistical Test Suite for Random and Pseudorandom Number Generators（2010） | 第 2 部分；1.1.2、1.1.4 |
-| `NIST.SP.800-90Ar1.pdf` | SP 800-90A Rev. 1，Deterministic Random Bit Generators（2015） | 報告與原始碼提示引用的取種子規定（8.6） |
-| `NIST.SP.800-90B.pdf` | SP 800-90B，Entropy Sources（2018） | 重新啟動與種子熵檢查依據的重新啟動測試（3.1.4） |
-| `NIST.SP.800-90C.pdf` | SP 800-90C，RBG Constructions（2025） | 背景：DRBG 如何建立在熵源之上 |
+| 檔案 | 文件 | 用途 | NIST 官方頁面 |
+| --- | --- | --- | --- |
+| [`NIST.SP.800-22r1a.pdf`](nist/NIST.SP.800-22r1a.pdf) | SP 800-22 Rev. 1a，A Statistical Test Suite for Random and Pseudorandom Number Generators（2010） | 第 2 部分；1.1.2、1.1.4 | [csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/22/r1/upd1/final) |
+| [`NIST.SP.800-90Ar1.pdf`](nist/NIST.SP.800-90Ar1.pdf) | SP 800-90A Rev. 1，Deterministic Random Bit Generators（2015） | 報告與原始碼提示引用的取種子規定（8.6） | [csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/90/a/r1/final) |
+| [`NIST.SP.800-90B.pdf`](nist/NIST.SP.800-90B.pdf) | SP 800-90B，Entropy Sources（2018） | 重新啟動與種子熵檢查依據的重新啟動測試（3.1.4） | [csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/90/b/final) |
+| [`NIST.SP.800-90C.pdf`](nist/NIST.SP.800-90C.pdf) | SP 800-90C，RBG Constructions（2025） | 背景：DRBG 如何建立在熵源之上 | [csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/90/c/final) |
+
+`nist/` 內是工具依據的版本；各文件的最新狀態請見 NIST 官方頁面。
 
 SP 800-90A Rev. 2 目前是 pre-draft（2025-09-04 徵求意見），還沒有可依循的條文。
 
@@ -721,8 +723,12 @@ SP 800-90A Rev. 2 目前是 pre-draft（2025-09-04 徵求意見），還沒有�
 
 ## 問題回報
 
-發現 bug 或其他問題，請建立 issue。特別是：某種可被預測、或亂數 bits 不足的產生方式卻被判定通過，
-且不在[限制](#限制)已列出的情況中，請附上 `.java` 檔與報告一併回報。
+發現 bug 或其他問題，請[建立 issue](https://github.com/TWCA-official/random_test/issues)。
+特別是：某種可被預測、或亂數 bits 不足的產生方式卻被判定通過，且不在[限制](#限制)已列出的情況中，
+請附上 `.java` 檔與報告一併回報。
+
+本 repo 不受理憑證問題回報（Certificate Problem Report）。疑似金鑰洩漏或憑證誤發，請依 TWCA 適用之
+CP/CPS 第 1.5.2 節與第 4.9.3 節，聯絡 ca@twca.com.tw。
 
 ## 貢獻
 

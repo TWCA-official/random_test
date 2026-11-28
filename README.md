@@ -31,7 +31,7 @@ constructs that caused CA incidents.
 ### Step 1. Install JDK 17 or later and get the tool
 
 ```shell
-git clone <repository URL>
+git clone https://github.com/TWCA-official/random_test.git
 cd random_test
 ```
 
@@ -110,7 +110,7 @@ More options and examples: [Which options do I need? Examples](#which-options-do
 2. Clone the repository:
 
     ```shell
-    git clone <repository URL>
+    git clone https://github.com/TWCA-official/random_test.git
     cd random_test
     ```
 
@@ -566,12 +566,15 @@ self-check, not a proof.
 
 The NIST publications are in `nist/`:
 
-| File | Publication | Used for |
-| --- | --- | --- |
-| `NIST.SP.800-22r1a.pdf` | SP 800-22 Rev. 1a, A Statistical Test Suite for Random and Pseudorandom Number Generators (2010) | part 2; 1.1.2, 1.1.4 |
-| `NIST.SP.800-90Ar1.pdf` | SP 800-90A Rev. 1, Deterministic Random Bit Generators (2015) | seeding rules (8.6) quoted in the report and the source code notes |
-| `NIST.SP.800-90B.pdf` | SP 800-90B, Entropy Sources (2018) | restart tests (3.1.4) behind the restart and seed-entropy checks |
-| `NIST.SP.800-90C.pdf` | SP 800-90C, RBG Constructions (2025) | background: how a DRBG is built on an entropy source |
+| File | Publication | Used for | NIST page |
+| --- | --- | --- | --- |
+| [`NIST.SP.800-22r1a.pdf`](nist/NIST.SP.800-22r1a.pdf) | SP 800-22 Rev. 1a, A Statistical Test Suite for Random and Pseudorandom Number Generators (2010) | part 2; 1.1.2, 1.1.4 | [csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/22/r1/upd1/final) |
+| [`NIST.SP.800-90Ar1.pdf`](nist/NIST.SP.800-90Ar1.pdf) | SP 800-90A Rev. 1, Deterministic Random Bit Generators (2015) | seeding rules (8.6) quoted in the report and the source code notes | [csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/90/a/r1/final) |
+| [`NIST.SP.800-90B.pdf`](nist/NIST.SP.800-90B.pdf) | SP 800-90B, Entropy Sources (2018) | restart tests (3.1.4) behind the restart and seed-entropy checks | [csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/90/b/final) |
+| [`NIST.SP.800-90C.pdf`](nist/NIST.SP.800-90C.pdf) | SP 800-90C, RBG Constructions (2025) | background: how a DRBG is built on an entropy source | [csrc.nist.gov](https://csrc.nist.gov/pubs/sp/800/90/c/final) |
+
+The copies in `nist/` are the versions the tool is based on; the NIST pages show the current status of each
+publication.
 
 SP 800-90A Rev. 2 is at the pre-draft stage (call for comments, 2025-09-04); there is no text to apply yet.
 
@@ -779,9 +782,14 @@ generators:
 
 ## Bugs?
 
-If you find a bug or other issue, please create an issue. In particular, if a generator or construction
-that is predictable, or carries fewer random bits than required, gets a PASS and is not listed under
-[Limitations](#limitations), please report it with the `.java` file and the report.
+If you find a bug or other issue, please [create an issue](https://github.com/TWCA-official/random_test/issues).
+In particular, if a generator or construction that is predictable, or carries fewer random bits than required,
+gets a PASS and is not listed under [Limitations](#limitations), please report it with the `.java` file and the
+report.
+
+This repository is not a channel for Certificate Problem Reports. To report a suspected key compromise or
+mis-issued certificate, contact ca@twca.com.tw as described in Section 1.5.2 and Section 4.9.3 of the
+applicable TWCA CP/CPS.
 
 ## Contributing
 
